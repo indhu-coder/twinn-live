@@ -1,0 +1,78 @@
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import FastAPI
+from redis.asyncio import ConnectionPool, Redis
+
+from app.auction.api import router as auction_router
+from app.auction.engine import AuctionEngine
+from app.auth import router as auth_router
+from app.config import FREE_SINGLE_SERVICE
+from app.payment_api import router as payments_router
+from app.payments import PaymentGateway
+from app.shows import router as shows_router, shipping_router
+from fastapi.middleware.cors import CORSMiddleware
+
+logger = logging.getLogger(__name__)
+
+# Upstash free Redis is rediss:// (TLS); redis.asyncio handles the
+# scheme natively, Lua scripts included.
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    redis_pool = ConnectionPool.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        max_connections=500,
+    )
+    redis = Redis(connection_pool=redis_pool)
+    dispatcher_task = None
+    try:
+        await redis.ping()
+        app.state.redis_pool = redis_pool
+        app.state.redis = redis
+        app.state.auction_engine = AuctionEngine(redis)
+        app.state.payment_gateway = PaymentGateway()
+        app.state.free_single_service = FREE_SINGLE_SERVICE
+        if FREE_SINGLE_SERVICE:
+            # No Celery worker/beat in free mode: settle expired
+            # auctions from inside this process. Exactly one
+            # dispatcher per process; settlement locks/idempotency
+            # guard against duplicates regardless.
+            from app.free_mode import run_dispatcher
+
+            dispatcher_task = asyncio.create_task(run_dispatcher(redis))
+            app.state.settlement_dispatcher = dispatcher_task
+            logger.info("FREE_SINGLE_SERVICE on: in-process settlement")
+        yield
+    finally:
+        if dispatcher_task is not None:
+            dispatcher_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await dispatcher_task
+        await redis.aclose()
+        await redis_pool.aclose()
+
+
+app = FastAPI(title="Twinn Live Marketplace API", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.include_router(auth_router, prefix="/api")
+app.include_router(auth_router)
+app.include_router(auction_router)
+app.include_router(payments_router)
+app.include_router(shows_router)
+app.include_router(shipping_router)
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok", "free_single_service": str(FREE_SINGLE_SERVICE).lower()}

@@ -1,0 +1,33 @@
+# Twinn Live — FREE prototype blueprint (Render free web service).
+# One service only: FastAPI + in-process settlement dispatcher
+# (FREE_SINGLE_SERVICE=true). Database = Neon free Postgres,
+# Redis = Upstash free, LiveKit = LiveKit Cloud free,
+# frontend = Netlify free. See FREE-DEPLOY-GUIDE.md.
+services:
+  - type: web
+    name: twinn-live-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: FREE_SINGLE_SERVICE
+        value: "true"
+      - key: PAYMENTS_DEMO_MODE
+        value: "true"
+      # Set these in the Render dashboard (sync: false = prompt on
+      # blueprint deploy, never committed to git):
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false

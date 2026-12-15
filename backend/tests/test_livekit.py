@@ -1,0 +1,136 @@
+import jwt
+
+from app.livekit import create_room_token
+
+
+def test_host_and_viewer_tokens_have_expected_publish_permissions(monkeypatch):
+    secret = "test-api-secret-with-enough-length"
+    monkeypatch.setenv("LIVEKIT_API_KEY", "test-api-key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", secret)
+
+    host_token = create_room_token(
+        show_id="show-123",
+        user_id="seller-123",
+        display_name="Host",
+        is_host=True,
+    )
+    viewer_token = create_room_token(
+        show_id="show-123",
+        user_id="buyer-123",
+        display_name="Buyer",
+        is_host=False,
+    )
+
+    host_claims = jwt.decode(host_token, secret, algorithms=["HS256"])
+    viewer_claims = jwt.decode(viewer_token, secret, algorithms=["HS256"])
+
+    assert host_claims["video"]["roomJoin"] is True
+    assert host_claims["video"]["canPublish"] is True
+    assert host_claims["video"]["room"] == "show-123"
+    assert viewer_claims["video"]["roomJoin"] is True
+    assert viewer_claims["video"]["canPublish"] is False
+    assert viewer_claims["video"]["canSubscribe"] is True
+
+
+def test_show_token_rooms_by_resolved_uuid_for_slug_and_uuid(monkeypatch):
+    """Seller via demo-show slug and buyer via UUID share one room.
+
+    Regression: the token endpoint roomed by the raw path value, so a
+    slug join and a UUID join landed in different LiveKit rooms and
+    buyers never saw the seller camera.
+    """
+    import asyncio
+
+    import httpx
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    import app.shows as shows_module
+    from app.auth import create_access_token
+    from app.main import app
+    from app.models import (
+        Base,
+        KycStatus,
+        SellerProfile,
+        Show,
+        ShowStatus,
+        User,
+    )
+
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret-for-livekit-token-test-0123456789")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "test-api-key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "test-livekit-secret")
+    monkeypatch.setenv("LIVEKIT_URL", "ws://localhost:7880")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(shows_module, "AsyncSessionLocal", factory)
+        async with factory() as session:
+            seller = User(
+                email="seller@twinn.live",
+                display_name="Demo Seller",
+                is_active=True,
+            )
+            buyer = User(
+                email="buyer@twinn.live",
+                display_name="Demo Buyer",
+                is_active=True,
+            )
+            session.add_all([seller, buyer])
+            await session.flush()
+            session.add(
+                SellerProfile(
+                    user_id=seller.id,
+                    store_name="Twinn Demo Store",
+                    kyc_status=KycStatus.APPROVED,
+                )
+            )
+            show = Show(
+                seller_id=seller.id,
+                title=shows_module.DEMO_SHOW_TITLE,
+                status=ShowStatus.LIVE,
+                currency="INR",
+            )
+            session.add(show)
+            await session.commit()
+            seller_id, buyer_id, show_id = seller.id, buyer.id, show.id
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            host = await client.post(
+                "/api/shows/demo-show/token",
+                headers={
+                    "Authorization": f"Bearer {create_access_token(str(seller_id))}"
+                },
+            )
+            viewer = await client.post(
+                f"/api/shows/{show_id}/token",
+                headers={
+                    "Authorization": f"Bearer {create_access_token(str(buyer_id))}"
+                },
+            )
+        await engine.dispose()
+        return host, viewer, show_id
+
+    host, viewer, show_id = asyncio.run(run())
+    assert host.status_code == 200, host.text
+    assert viewer.status_code == 200, viewer.text
+    host_body, viewer_body = host.json(), viewer.json()
+    assert host_body["room"] == str(show_id) == viewer_body["room"]
+    assert host_body["role"] == "host" and host_body["can_publish"] is True
+    assert viewer_body["role"] == "viewer" and viewer_body["can_publish"] is False
+    assert viewer_body["can_subscribe"] is True
+    host_claims = jwt.decode(
+        host_body["token"], "test-livekit-secret", algorithms=["HS256"]
+    )
+    viewer_claims = jwt.decode(
+        viewer_body["token"], "test-livekit-secret", algorithms=["HS256"]
+    )
+    assert host_claims["video"]["room"] == str(show_id)
+    assert viewer_claims["video"]["room"] == str(show_id)
+    assert host_claims["name"] == "Demo Seller"
+    assert viewer_claims["name"] == "Demo Buyer"

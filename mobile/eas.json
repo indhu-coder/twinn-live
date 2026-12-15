@@ -1,0 +1,42 @@
+{
+    "build": {
+        "development": {
+            "android": {
+                "buildType": "apk"
+            },
+            "developmentClient": true,
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_URL": "http://10.0.2.2:8000",
+                "EXPO_PUBLIC_WS_URL": "ws://10.0.2.2:8000"
+            }
+        },
+        "preview": {
+            "android": {
+                "buildType": "apk"
+            },
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_API_URL": "https://api.twinn.live",
+                "EXPO_PUBLIC_WS_URL": "wss://api.twinn.live"
+            }
+        },
+        "production": {
+            "android": {
+                "buildType": "app-bundle"
+            },
+            "autoIncrement": true,
+            "env": {
+                "EXPO_PUBLIC_API_URL": "https://api.twinn.live",
+                "EXPO_PUBLIC_WS_URL": "wss://api.twinn.live"
+            }
+        }
+    },
+    "cli": {
+        "appVersionSource": "local",
+        "version": ">= 12.0.0"
+    },
+    "submit": {
+        "production": {}
+    }
+}

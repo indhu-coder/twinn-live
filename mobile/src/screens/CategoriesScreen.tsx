@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+
+import { BottomTabBar } from "../components/BottomTabBar";
+import { ItemImage } from "../components/ItemImage";
+import {
+  categorySummaries,
+  fetchDemoShow,
+  fetchShows,
+} from "../shows";
+import type { DemoShow, ShowSummary } from "../shows";
+import { colors, radii, spacing, typography } from "../theme";
+
+/**
+ * Category grid derived from actual products and shows: a tile only
+ * exists when the category has matching products or shows (empty
+ * categories are deleted, not shown as dead ends), each tile carries
+ * a cover product image and product count, and a tap lands on Home
+ * with that category selected, filtering shows and products alike.
+ */
+export function CategoriesScreen() {
+  const router = useRouter();
+  const [shows, setShows] = useState<ShowSummary[]>([]);
+  const [demoShow, setDemoShow] = useState<DemoShow | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const [showsResult, demoResult] = await Promise.allSettled([
+      fetchShows(),
+      fetchDemoShow(),
+    ]);
+    if (showsResult.status === "fulfilled") setShows(showsResult.value);
+    if (demoResult.status === "fulfilled") setDemoShow(demoResult.value);
+    setError(
+      showsResult.status === "rejected" && demoResult.status === "rejected"
+        ? "Unable to load categories. Is FastAPI running on port 8000?"
+        : "",
+    );
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Refetch on focus + poll, so "Live Now" appears/disappears within
+  // seconds of a show starting/ending instead of going stale here.
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      const timer = setInterval(() => void load(), 10000);
+      return () => clearInterval(timer);
+    }, [load]),
+  );
+
+  const summaries = useMemo(
+    () => categorySummaries(shows, demoShow?.items ?? []),
+    [shows, demoShow],
+  );
+
+  const openCategory = (category: string) =>
+    router.replace({
+      pathname: "/home",
+      params: { category },
+    } as never);
+
+  return (
+    <View style={styles.root}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+        <Text style={styles.eyebrow}>BROWSE</Text>
+        <Text style={styles.heading}>Categories</Text>
+        <Text style={styles.subheading}>
+          Pick a category to see its products with images and prices.
+        </Text>
+
+        {loading && summaries.length <= 1 ? (
+          <View style={styles.stateBox}>
+            <ActivityIndicator color={colors.text} />
+            <Text style={styles.stateText}>Loading categories…</Text>
+          </View>
+        ) : null}
+
+        {error ? (
+          <View style={styles.stateBox}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading categories"
+              onPress={() => {
+                setLoading(true);
+                void load();
+              }}
+              style={({ pressed }) => [
+                styles.blackButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.blackButtonText}>Retry categories</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {!loading && !error && summaries.length <= 1 ? (
+          <View style={styles.stateBox}>
+            <Text style={styles.stateTitle}>No product categories yet</Text>
+            <Text style={styles.stateText}>
+              Products added to shows will appear here by category.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Show all products"
+              onPress={() => openCategory("For You")}
+              style={({ pressed }) => [
+                styles.blackButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.blackButtonText}>Show all products</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.grid}>
+          {summaries.map((summary) => (
+            <Pressable
+              key={summary.category}
+              accessibilityRole="button"
+              accessibilityLabel={`Browse ${summary.category} products`}
+              onPress={() => openCategory(summary.category)}
+              style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+            >
+              <ItemImage
+                imageUrl={summary.coverImageUrl}
+                title={summary.coverItem?.title ?? summary.category}
+                height={110}
+              />
+              <Text style={styles.tileTitle}>{summary.category}</Text>
+              <Text style={styles.tileMeta}>
+                {summary.productCount}{" "}
+                {summary.productCount === 1 ? "product" : "products"}
+                {summary.showCount > 0
+                  ? ` · ${summary.showCount} ${
+                      summary.showCount === 1 ? "show" : "shows"
+                    }`
+                  : ""}
+              </Text>
+              {summary.coverItem ? (
+                <Text numberOfLines={1} style={styles.tileCover}>
+                  {summary.coverItem.title}
+                </Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+      <BottomTabBar active="categories" />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
+  scroll: { flex: 1 },
+  container: {
+    flexGrow: 1,
+    width: "100%",
+    maxWidth: 760,
+    alignSelf: "center",
+    padding: spacing.xl,
+    gap: spacing.md,
+  },
+  eyebrow: { ...typography.eyebrow },
+  heading: { ...typography.heading },
+  subheading: { ...typography.subheading, marginBottom: spacing.sm },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  tile: {
+    flexGrow: 1,
+    flexBasis: "45%",
+    minWidth: 150,
+    maxWidth: 360,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.xl,
+    backgroundColor: colors.surface,
+    padding: spacing.sm,
+    gap: 4,
+  },
+  tileTitle: { color: colors.text, fontSize: 16, fontWeight: "900" },
+  tileMeta: { color: colors.muted, fontSize: 12, fontWeight: "700" },
+  tileCover: { color: colors.textSecondary, fontSize: 12 },
+  stateBox: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xl },
+  stateTitle: { ...typography.sectionTitle },
+  stateText: { color: colors.muted, lineHeight: 20, textAlign: "center" },
+  error: { color: colors.danger, fontWeight: "700", lineHeight: 20, textAlign: "center" },
+  blackButton: {
+    minHeight: 52,
+    borderRadius: radii.pill,
+    backgroundColor: colors.text,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: spacing.lg,
+  },
+  blackButtonText: { color: colors.onAccent, fontSize: 16, fontWeight: "900" },
+  pressed: { opacity: 0.75 },
+});

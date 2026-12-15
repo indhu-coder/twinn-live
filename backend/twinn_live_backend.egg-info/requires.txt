@@ -1,0 +1,17 @@
+alembic<2.0,>=1.13
+asyncmy<1.0,>=0.2
+asyncpg<1.0,>=0.29
+celery[redis]<6.0,>=5.4
+fastapi<1.0,>=0.115
+httpx<1.0,>=0.27
+livekit-api<2.0,>=1.0
+PyJWT<3.0,>=2.10
+python-dotenv<2.0,>=1.0
+redis<6.0,>=5.2
+sqlalchemy[asyncio]<3.0,>=2.0
+uvicorn[standard]<1.0,>=0.30
+
+[test]
+pytest<9,>=8
+pytest-asyncio<1.0,>=0.24
+aiosqlite<1.0,>=0.20

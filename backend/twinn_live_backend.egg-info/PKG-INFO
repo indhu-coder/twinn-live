@@ -1,0 +1,21 @@
+Metadata-Version: 2.4
+Name: twinn-live-backend
+Version: 0.1.0
+Summary: FastAPI backend for the Twinn Live marketplace
+Requires-Python: >=3.12
+Requires-Dist: alembic<2.0,>=1.13
+Requires-Dist: asyncmy<1.0,>=0.2
+Requires-Dist: asyncpg<1.0,>=0.29
+Requires-Dist: celery[redis]<6.0,>=5.4
+Requires-Dist: fastapi<1.0,>=0.115
+Requires-Dist: httpx<1.0,>=0.27
+Requires-Dist: livekit-api<2.0,>=1.0
+Requires-Dist: PyJWT<3.0,>=2.10
+Requires-Dist: python-dotenv<2.0,>=1.0
+Requires-Dist: redis<6.0,>=5.2
+Requires-Dist: sqlalchemy[asyncio]<3.0,>=2.0
+Requires-Dist: uvicorn[standard]<1.0,>=0.30
+Provides-Extra: test
+Requires-Dist: pytest<9,>=8; extra == "test"
+Requires-Dist: pytest-asyncio<1.0,>=0.24; extra == "test"
+Requires-Dist: aiosqlite<1.0,>=0.20; extra == "test"

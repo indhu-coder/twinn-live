@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Twinn Live",
+    "slug": "twinn-live",
+    "version": "1.0.0",
+    "scheme": "twinn-live",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#ffffff"
+    },
+    "web": {
+      "themeColor": "#ffffff",
+      "backgroundColor": "#ffffff"
+    },
+    "plugins": [
+      "@livekit/react-native-expo-plugin"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow camera access for live show hosts.",
+        "NSMicrophoneUsageDescription": "Allow microphone access for live show hosts."
+      },
+      "bundleIdentifier": "live.twinn.app"
+    },
+    "android": {
+      "package": "live.twinn.app",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
+    }
+  }
+}

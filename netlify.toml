@@ -1,0 +1,29 @@
+# Netlify hosts ONLY the Expo web frontend (mobile/).
+# The backend (FastAPI + Celery + Postgres + Redis + LiveKit) must be
+# hosted separately with HTTPS/WSS — see DEPLOY-WEB-GUIDE.md.
+#
+# Deploy from the repository/project root (this file's folder).
+# Do NOT set a Netlify "base directory" in the UI; the build command
+# below enters mobile/ itself, and publish points at mobile/dist.
+
+[build]
+  command = "cd mobile && npm ci --legacy-peer-deps && npx expo export --platform web"
+  publish = "mobile/dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+  # EXPO_PUBLIC_API_URL and EXPO_PUBLIC_WS_URL are NOT set here.
+  # Set them in Netlify UI: Site configuration -> Environment variables,
+  # pointing at the hosted backend, e.g.
+  #   EXPO_PUBLIC_API_URL = https://<your-api-domain>
+  #   EXPO_PUBLIC_WS_URL  = wss://<your-api-domain>
+  # They are baked in at build time: changing them requires a redeploy.
+  # Never put secrets in EXPO_PUBLIC_* variables — they ship to browsers.
+
+# Expo Router is a single-page app: every route serves index.html.
+# Real files (JS bundles, assets) are served first; this only catches
+# paths that don't match a file.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
