@@ -1,0 +1,26 @@
+# Twinn Live backend — Railway build (repo-root context).
+# Railway builds from the repo root and has no dockerContext setting,
+# so this Dockerfile copies from backend/ explicitly. The original
+# backend/Dockerfile (context = backend/) is unchanged for
+# Render/local/VPS use. Root .dockerignore keeps mobile/, .env and
+# caches out of the build context.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+COPY backend/pyproject.toml ./
+COPY backend/app ./app
+COPY backend/alembic ./alembic
+COPY backend/alembic.ini ./
+COPY backend/scripts ./scripts
+
+RUN pip install --upgrade pip && pip install .
+
+# Railway injects PORT at runtime; the shell form expands it when the
+# container starts (not at build time). Default 8000 locally.
+EXPOSE 8000
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

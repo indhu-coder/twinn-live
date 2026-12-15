@@ -1,0 +1,19 @@
+# Repo-root Docker context (Railway): only backend/ is needed.
+# Keep secrets, frontend and caches out of the image build context.
+.env
+.env.*
+**/.env
+**/.env.*
+mobile/
+.git/
+.github/
+.venv-pepper/
+**/node_modules/
+**/__pycache__/
+*.pyc
+**/.pytest_cache/
+backend/tests/
+*.egg-info/
+celerybeat-schedule*
+*.zip
+dist/

@@ -1,10 +1,10 @@
 # Twinn Live — shareable web link via Netlify (APK after)
 
 > **Update (2026-12-15): free path chosen.** For the prototype, follow
-> `FREE-DEPLOY-GUIDE.md` instead (Netlify + Render free + Neon +
+> `FREE-DEPLOY-GUIDE.md` instead (Netlify + Railway Free + Neon +
 > Upstash + LiveKit Cloud, ₹0/month, in-process settlement via
 > `FREE_SINGLE_SERVICE=true`). This guide remains the paid
-> always-on upgrade path (Railway) for when the prototype outgrows
+> always-on upgrade path (paid Railway/Render) for when the prototype outgrows
 > free tiers.
 
 
