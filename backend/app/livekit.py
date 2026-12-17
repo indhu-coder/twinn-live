@@ -1,6 +1,11 @@
 import os
+from datetime import timedelta
 
 from livekit import api
+
+# Long enough for a full show session, short enough that a leaked
+# token does not publish forever. Clients re-fetch on reconnect.
+TOKEN_TTL = timedelta(hours=2)
 
 
 def create_room_token(
@@ -19,12 +24,18 @@ def create_room_token(
         api.AccessToken(api_key, api_secret)
         .with_identity(user_id)
         .with_name(display_name)
+        .with_ttl(TOKEN_TTL)
         .with_grants(
             api.VideoGrants(
                 room_join=True,
                 room=show_id,
+                # Host publishes camera+mic only; viewer is strictly
+                # subscribe-only and can never publish a track.
                 can_publish=is_host,
-                can_publish_data=True,
+                can_publish_sources=(
+                    ["camera", "microphone"] if is_host else []
+                ),
+                can_publish_data=is_host,
                 can_subscribe=True,
             )
         )

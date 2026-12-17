@@ -1,10 +1,11 @@
 /**
- * Shared Twinn Live theme — light, mobile-first.
+ * Shared ShopOn theme — light, mobile-first.
  *
- * White background, black pill primary buttons, bright yellow accent
- * CTAs, red LIVE pills, rounded cards/inputs (reference-video design
- * language, Twinn branding). Screens import tokens from here instead
- * of hard-coding hex values.
+ * Vibrant yellow opening/home background, white cards, black pill
+ * primary buttons, red LIVE pills, rounded cards/inputs
+ * (reference-video design language, ShopOn branding). Inner screens
+ * keep a light background with a yellow header band for readability.
+ * Screens import tokens from here instead of hard-coding hex values.
  */
 export const colors = {
   background: "#ffffff",
@@ -21,6 +22,12 @@ export const colors = {
   accentBright: "#111111",
   /** Text on top of a filled accent (black) surface. */
   onAccent: "#ffffff",
+  /** Brand yellow: opening/home background and header bands. */
+  brandYellow: "#ffd400",
+  /** Home screen background (vibrant yellow, black text on top). */
+  backgroundHome: "#000000",
+  /** Opening/login screen background. */
+  backgroundOpening: "#ffd400",
   /** Bright yellow accent CTA (bid / start auction / sell). */
   yellow: "#ffd60a",
   /** Soft yellow wash for hint banners and selected states. */
@@ -34,13 +41,36 @@ export const colors = {
   /** Translucent panels over video (native live room HUD). */
   overlay: "rgba(255,255,255,.94)",
   overlaySoft: "rgba(255,255,255,.82)",
+  /** Neutral backdrop outside the phone column on desktop web.
+      Yellow stays inside the opening/home screens only. */
+  appBackdrop: "#26262a",
+  appBackdropSoft: "#34343a",
+  /** Immersive live room: black stage, translucent dark overlays. */
+  liveBackground: "#000000",
+  liveSurface: "#141416",
+  liveOverlay: "rgba(10,10,12,.62)",
+  liveOverlaySoft: "rgba(10,10,12,.45)",
+  liveBorder: "rgba(255,255,255,.16)",
+  liveText: "#ffffff",
+  liveMuted: "rgba(255,255,255,.76)",
+  heartYellow: "#ffd400",
+  /** ShopOn brand: pink accent + navy wordmark (user logo). */
+  shopPink: "#ff0f7b",
+  shopNavy: "#14102e",
+  /** Black home: product tiles scroll on black after the splash. */
+  homeBackground: "#000000",
+  homeSurface: "#161618",
+  homeSurfaceRaised: "#202024",
+  homeBorder: "rgba(255,255,255,.14)",
+  homeText: "#ffffff",
+  homeMuted: "rgba(255,255,255,.68)",
 } as const;
 
 export const radii = {
-  sm: 10,
-  md: 14,
-  lg: 18,
-  xl: 24,
+  sm: 8,
+  md: 11,
+  lg: 14,
+  xl: 18,
   pill: 999,
 } as const;
 
@@ -56,24 +86,24 @@ export const spacing = {
 export const typography = {
   eyebrow: {
     color: colors.muted,
-    fontSize: 12,
-    fontWeight: "900",
+    fontSize: 10,
+    fontWeight: "700",
     letterSpacing: 2,
   },
   heading: {
     color: colors.text,
-    fontSize: 32,
+    fontSize: 13,
     fontWeight: "900",
-    lineHeight: 38,
+    lineHeight: 20,
   },
   subheading: {
     color: colors.muted,
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 12,
+    lineHeight: 16,
   },
   sectionTitle: {
     color: colors.text,
-    fontSize: 20,
+    fontSize: 13,
     fontWeight: "800",
   },
   label: {
@@ -83,8 +113,8 @@ export const typography = {
   },
   caption: {
     color: colors.muted,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 11,
+    lineHeight: 15,
   },
 } as const;
 
@@ -94,7 +124,7 @@ export const card = {
   borderColor: colors.border,
   borderWidth: 1,
   borderRadius: radii.xl,
-  padding: spacing.lg,
+  padding: spacing.md,
   shadowColor: "#111111",
   shadowOpacity: 0.06,
   shadowRadius: 12,
@@ -108,8 +138,16 @@ export const input = {
   borderColor: colors.borderStrong,
   borderRadius: radii.md,
   paddingHorizontal: 14,
-  paddingVertical: 12,
-  fontSize: 16,
+  paddingVertical: 10,
+  fontSize: 12,
   color: colors.text,
   backgroundColor: colors.surfaceRaised,
+} as const;
+
+/** Mobile-app layout: every screen lives in a phone-width column. */
+export const appLayout = {
+  /** Max width of the app column on desktop web; full-bleed on phones. */
+  maxWidth: 430,
+  /** Minimum touch target height. */
+  touchTarget: 44,
 } as const;

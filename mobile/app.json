@@ -1,16 +1,19 @@
 {
   "expo": {
-    "name": "Twinn Live",
+    "name": "ShopOn",
     "slug": "twinn-live",
     "version": "1.0.0",
     "scheme": "twinn-live",
     "userInterfaceStyle": "light",
     "splash": {
-      "backgroundColor": "#ffffff"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffd400"
     },
     "web": {
-      "themeColor": "#ffffff",
-      "backgroundColor": "#ffffff"
+      "favicon": "./assets/favicon.png",
+      "themeColor": "#ffd400",
+      "backgroundColor": "#ffd400"
     },
     "plugins": [
       "@livekit/react-native-expo-plugin"
@@ -29,7 +32,12 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO"
-      ]
-    }
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ff0f7b"
+      }
+    },
+    "icon": "./assets/icon.png"
   }
 }

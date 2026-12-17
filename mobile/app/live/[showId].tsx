@@ -1,8 +1,8 @@
 import { useLocalSearchParams } from "expo-router";
 
-import { LiveRoomScreen } from "../../src/screens/LiveRoomScreen";
+import { LiveFeedScreen } from "../../src/screens/LiveFeedScreen";
 
 export default function LiveShowScreen() {
-  const { showId } = useLocalSearchParams<{ showId: string }>();
-  return <LiveRoomScreen showId={showId ?? "demo-show"} />;
+  const { showId, itemId } = useLocalSearchParams<{ showId: string; itemId?: string }>();
+  return <LiveFeedScreen showId={showId ?? "demo-show"} focusItemId={itemId} />;
 }

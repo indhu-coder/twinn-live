@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hashlib
 import hmac
 import logging
@@ -6,6 +8,7 @@ import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Literal
 
 import jwt
@@ -69,6 +72,72 @@ class RegisterRequest(BaseModel):
         return display_name
 
 
+def validate_avatar_url(value: object) -> str | None:
+    """Avatar URL: http(s) image, or our own uploaded-avatar path.
+
+    Empty/None clears the picture (initials fallback). Anything else
+    (javascript:, data:, relative junk) is rejected.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("avatar_url must be a string URL")
+    value = value.strip()
+    if not value:
+        return None
+    if len(value) > 2048:
+        raise ValueError("avatar_url is too long")
+    if value.startswith(("https://", "http://", "/uploads/avatars/")):
+        return value
+    raise ValueError("avatar_url must start with http://, https:// or /uploads/avatars/")
+
+
+class UpdateProfileRequest(BaseModel):
+    display_name: str | None = None
+    avatar_url: str | None = None
+    phone: str | None = None
+    notify_email_live: bool | None = None
+    notify_sms_live: bool | None = None
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def _validate_phone(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Enter a valid phone number")
+        phone = re.sub(r"[\s()-]", "", value.strip())
+        if not phone:
+            return None
+        if not re.fullmatch(r"\+?\d{8,15}", phone):
+            raise ValueError("Phone must be 8-15 digits, e.g. +919876543210")
+        return phone if phone.startswith("+") else f"+{phone}"
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _validate_display_name(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Enter your display name")
+        value = value.strip()
+        if len(value) > 120:
+            raise ValueError("Display name must be 120 characters or fewer")
+        return value
+
+    @field_validator("avatar_url", mode="before")
+    @classmethod
+    def _validate_avatar(cls, value: object) -> str | None:
+        return validate_avatar_url(value)
+
+
+class AvatarUploadRequest(BaseModel):
+    # Base64 JSON instead of multipart: no python-multipart dependency,
+    # and the web file picker / native URL fallback both fit this shape.
+    content_type: str
+    data_base64: str
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac(
@@ -113,12 +182,48 @@ def create_access_token(user_id: str) -> str:
     )
 
 
+def _user_payload(user: User, role: str) -> dict[str, object]:
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "display_name": user.display_name,
+        "role": role,
+        "avatar_url": user.avatar_url,
+        "is_admin": bool(user.is_admin),
+        "phone": user.phone,
+        "notify_email_live": bool(user.notify_email_live),
+        "notify_sms_live": bool(user.notify_sms_live),
+        # Configured-or-not only, so Account can be honest about
+        # whether email/SMS can actually send yet. Never values.
+        "email_notifications_configured": bool(os.getenv("SMTP_HOST", "").strip()),
+        "sms_notifications_configured": bool(
+            os.getenv("SMS_WEBHOOK_URL", "").strip()
+            or (
+                os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+                and os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+                and os.getenv("TWILIO_FROM", "").strip()
+            )
+        ),
+    }
+
+
+def _role_for(user: User, has_seller_profile: bool) -> str:
+    if user.is_admin:
+        return "admin"
+    return "seller" if has_seller_profile else "buyer"
+
+
 def _auth_response(
     user_id: uuid.UUID,
     email: str,
     display_name: str,
     role: str,
     access_token: str | None = None,
+    avatar_url: str | None = None,
+    is_admin: bool = False,
+    phone: str | None = None,
+    notify_email_live: bool = True,
+    notify_sms_live: bool = False,
 ) -> dict[str, object]:
     return {
         "access_token": access_token or create_access_token(str(user_id)),
@@ -128,6 +233,11 @@ def _auth_response(
             "email": email,
             "display_name": display_name,
             "role": role,
+            "avatar_url": avatar_url,
+            "is_admin": bool(is_admin),
+            "phone": phone,
+            "notify_email_live": bool(notify_email_live),
+            "notify_sms_live": bool(notify_sms_live),
         },
     }
 
@@ -176,7 +286,12 @@ async def login(body: LoginRequest) -> dict[str, object]:
             user.id,
             user.email,
             user.display_name,
-            "seller" if seller_profile is not None else "buyer",
+            _role_for(user, seller_profile is not None),
+            avatar_url=user.avatar_url,
+            is_admin=bool(user.is_admin),
+            phone=user.phone,
+            notify_email_live=bool(user.notify_email_live),
+            notify_sms_live=bool(user.notify_sms_live),
         )
 
 
@@ -329,3 +444,116 @@ async def get_authenticated_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return decode_access_token(credentials.credentials)
+
+
+# --- Profile picture / profile -------------------------------------
+# Uploaded avatars live under backend/uploads/avatars and are served
+# by the StaticFiles mount in app.main at /uploads. The directory is
+# runtime state (gitignored), never packaged in zips.
+
+AVATAR_UPLOAD_DIR = (
+    Path(__file__).resolve().parent.parent / "uploads" / "avatars"
+)
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+# content_type -> (extension, magic-byte prefixes). Magic is checked
+# against the decoded bytes so a renamed script cannot pose as an image.
+_AVATAR_TYPES: dict[str, tuple[str, tuple[bytes, ...]]] = {
+    "image/png": ("png", (b"\x89PNG\r\n\x1a\n",)),
+    "image/jpeg": ("jpg", (b"\xff\xd8\xff",)),
+    "image/gif": ("gif", (b"GIF87a", b"GIF89a")),
+    "image/webp": ("webp", (b"RIFF",)),  # + WEBP tag checked below
+}
+
+
+async def _current_user(payload: dict) -> User:
+    try:
+        user_id = uuid.UUID(str(payload.get("sub") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Invalid authenticated user") from exc
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, user_id)
+        if user is None or not user.is_active:
+            raise HTTPException(status_code=401, detail="Invalid authenticated user")
+        session.expunge(user)
+        return user
+
+
+async def _profile_payload(user: User) -> dict[str, object]:
+    async with AsyncSessionLocal() as session:
+        seller_profile = await session.scalar(
+            select(SellerProfile.user_id).where(SellerProfile.user_id == user.id)
+        )
+    return {"user": _user_payload(user, _role_for(user, seller_profile is not None))}
+
+
+@router.get("/me")
+async def get_me(payload: dict = Depends(get_authenticated_user)) -> dict[str, object]:
+    return await _profile_payload(await _current_user(payload))
+
+
+@router.patch("/me")
+async def update_me(
+    body: UpdateProfileRequest,
+    payload: dict = Depends(get_authenticated_user),
+) -> dict[str, object]:
+    current = await _current_user(payload)
+    fields = body.model_fields_set
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, current.id)
+        if "display_name" in fields and body.display_name is not None:
+            user.display_name = body.display_name
+        if "avatar_url" in fields:
+            user.avatar_url = body.avatar_url
+        if "phone" in fields:
+            user.phone = body.phone
+        if "notify_email_live" in fields and body.notify_email_live is not None:
+            user.notify_email_live = body.notify_email_live
+        if "notify_sms_live" in fields and body.notify_sms_live is not None:
+            user.notify_sms_live = body.notify_sms_live
+        await session.commit()
+        await session.refresh(user)
+        session.expunge(user)
+    return await _profile_payload(user)
+
+
+@router.post("/me/avatar")
+async def upload_avatar(
+    body: AvatarUploadRequest,
+    payload: dict = Depends(get_authenticated_user),
+) -> dict[str, object]:
+    current = await _current_user(payload)
+    spec = _AVATAR_TYPES.get(body.content_type.strip().lower())
+    if spec is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Profile picture must be a PNG, JPEG, GIF or WebP image",
+        )
+    extension, magics = spec
+    raw = body.data_base64.strip()
+    if raw.startswith("data:") and "," in raw:  # tolerate data URLs
+        raw = raw.split(",", 1)[1]
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid image data") from exc
+    if not data or len(data) > AVATAR_MAX_BYTES:
+        raise HTTPException(
+            status_code=422, detail="Profile picture must be 2 MB or smaller"
+        )
+    if not any(data.startswith(magic) for magic in magics) or (
+        extension == "webp" and data[8:12] != b"WEBP"
+    ):
+        raise HTTPException(
+            status_code=422, detail="File contents do not match an image"
+        )
+    AVATAR_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"{current.id.hex}-{secrets.token_hex(6)}.{extension}"
+    (AVATAR_UPLOAD_DIR / filename).write_bytes(data)
+    avatar_url = f"/uploads/avatars/{filename}"
+    async with AsyncSessionLocal() as session:
+        user = await session.get(User, current.id)
+        user.avatar_url = avatar_url
+        await session.commit()
+        await session.refresh(user)
+        session.expunge(user)
+    return await _profile_payload(user)

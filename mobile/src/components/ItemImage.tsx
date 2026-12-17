@@ -29,7 +29,7 @@ export function ItemImage({ imageUrl, title, style, height = 140 }: Props) {
         accessibilityLabel={`No image for ${title}`}
         style={[styles.placeholder, { height }, style]}
       >
-        <Text style={styles.placeholderMark}>TWINN LIVE</Text>
+        <Text style={styles.placeholderMark}>SHOPON</Text>
         <Text numberOfLines={2} style={styles.placeholderTitle}>
           {title}
         </Text>
@@ -70,14 +70,14 @@ const styles = StyleSheet.create({
   placeholderMark: {
     color: colors.warning,
     fontSize: 11,
-    fontWeight: "900",
+    fontWeight: "700",
     letterSpacing: 2,
   },
   placeholderTitle: {
     color: colors.text,
-    fontSize: 15,
-    fontWeight: "800",
+    fontSize: 12,
+    fontWeight: "700",
     textAlign: "center",
   },
-  placeholderHint: { color: colors.muted, fontSize: 12 },
+  placeholderHint: { color: colors.muted, fontSize: 11 },
 });

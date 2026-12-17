@@ -480,3 +480,11 @@ async def _settle_auction(
     finally:
         if owns_redis:
             await redis.aclose()
+
+
+@shared_task(name="app.tasks.send_live_notifications")
+def send_live_notifications(show_id: str) -> dict:
+    """Go-live email/SMS to followers + seller confirmation."""
+    from app.notifications import dispatch_live_notifications
+
+    return asyncio.run(dispatch_live_notifications(show_id))

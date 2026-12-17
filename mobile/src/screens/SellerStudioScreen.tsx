@@ -8,7 +8,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback } from "react";
 
 import { ApiError, apiRequest, getApiBaseUrl } from "../api";
 import { ItemGallery, formatPrice } from "../components/ItemGallery";
@@ -67,7 +68,7 @@ const emptyItem = (): ItemDraft => ({
 
 export function SellerStudioScreen({ showId }: Props) {
   const router = useRouter();
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
   const authToken = accessToken ?? "";
   const [managedShowId, setManagedShowId] = useState(showId ?? "");
   const [showTitle, setShowTitle] = useState("");
@@ -91,6 +92,18 @@ export function SellerStudioScreen({ showId }: Props) {
   const [busy, setBusy] = useState(false);
   // Demo refresh: two-tap confirm state for Reset demo show.
   const [resetConfirm, setResetConfirm] = useState(false);
+  const [followerCount, setFollowerCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!accessToken || !user?.id) return;
+    let cancelled = false;
+    apiRequest<{ follower_count: number }>(
+      `/api/sellers/${user.id}/follow`, accessToken,
+    )
+      .then((state) => { if (!cancelled) setFollowerCount(state.follower_count); })
+      .catch(() => { /* old backend: banner hides count */ });
+    return () => { cancelled = true; };
+  }, [accessToken, user?.id]);
 
   useEffect(() => {
     setManagedShowId(showId ?? "");
@@ -221,16 +234,23 @@ export function SellerStudioScreen({ showId }: Props) {
     // Keep polling after End show until settlement resolves so the
     // buyer name/order appear without a manual refresh; stop once the
     // show is ended and nothing is pending.
-    if (showStatus === "ended" && !hasPendingSettlement && showItems.length > 0) {
-      return;
-    }
     const timer = setInterval(() => {
       void refreshShowItems(managedShowId).catch(() => undefined);
-    }, 3000);
+    }, 2500);
     return () => clearInterval(timer);
     // refreshShowItems only reads its argument and state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [managedShowId, showStatus, hasPendingSettlement, showItems.length]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (managedShowId) {
+        void refreshShowItems(managedShowId).catch(() => undefined);
+      }
+      // refreshShowItems only reads its argument.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [managedShowId]),
+  );
 
   const submit = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -511,7 +531,7 @@ export function SellerStudioScreen({ showId }: Props) {
     showItems.every(
       (item) => item.status === "sold" || item.status === "unsold",
     );
-  const itemIsLive = Boolean(activeItemId);
+  const itemIsLive = Boolean(activeItemId) && showStatus === "live";
   const showEnded = showStatus === "ended";
   const pendingItems = settlementPendingItems(showItems);
   const pendingItem = pendingItems[0];
@@ -551,6 +571,13 @@ export function SellerStudioScreen({ showId }: Props) {
         Pin an item, start its 60-second auction, and settle orders when
         the timer ends.
       </Text>
+      <View style={[styles.banner, styles.bannerHint]}>
+        <Text style={styles.notLive}>
+          {followerCount === null
+            ? "Followers will be notified by email/SMS when you go live."
+            : `${followerCount} follower${followerCount === 1 ? "" : "s"} will be notified by email/SMS when you go live (per their settings). You get a confirmation too.`}
+        </Text>
+      </View>
       {!managedShowId ? (
         <>
         <View style={styles.card}>
@@ -617,9 +644,19 @@ export function SellerStudioScreen({ showId }: Props) {
           <Text style={styles.fieldLabel}>Listing type</Text>
           <View style={styles.listingType}>
             <Text style={styles.listingTypeText}>
-              Auction item · timed bidding · 60s fixed timer
+              Auction item · timed bidding · 60s fixed timer · Sudden death
+              (timer never extends)
             </Text>
           </View>
+          {items.some((item) => item.title.trim() && !item.image_url.trim()) ? (
+            <View style={styles.repairCard}>
+              <Text style={styles.repairTitle}>Some lots are missing product images</Text>
+              <Text style={styles.repairBody}>
+                Buyers bid more when they can see the item. Add an image link
+                to each lot below before going live.
+              </Text>
+            </View>
+          ) : null}
           {items.map((item, index) => (
             <View key={index} style={styles.itemEditor}>
               <Text style={styles.itemHeading}>{index === 0 ? "First lot" : `Lot ${index + 1}`}</Text>
@@ -717,6 +754,10 @@ export function SellerStudioScreen({ showId }: Props) {
           >
             <Text style={styles.secondaryText}>Add another item</Text>
           </Pressable>
+          <Text style={styles.commissionNote}>
+            Prototype note: no commission is charged in demo mode. Live
+            selling fees will be shown here before real payments switch on.
+          </Text>
           <ActionButton
             title="Create show"
             disabled={busy}
@@ -927,7 +968,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     width: "100%",
-    maxWidth: 760,
+    maxWidth: 430,
     alignSelf: "center",
     backgroundColor: colors.background,
     padding: spacing.xl,
@@ -958,7 +999,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     backgroundColor: colors.text,
   },
-  buttonText: { color: colors.onAccent, fontWeight: "900", fontSize: 15 },
+  buttonText: { color: colors.onAccent, fontWeight: "700", fontSize: 12 },
   accentButton: { backgroundColor: colors.yellow },
   accentButtonText: { color: colors.onYellow },
   fieldLabel: { ...typography.label },
@@ -972,8 +1013,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   chipSelected: { backgroundColor: colors.text, borderColor: colors.text },
-  chipText: { color: colors.textSecondary, fontWeight: "700", fontSize: 13 },
-  chipTextSelected: { color: colors.onAccent, fontWeight: "900" },
+  chipText: { color: colors.textSecondary, fontWeight: "700", fontSize: 12 },
+  chipTextSelected: { color: colors.onAccent, fontWeight: "700" },
   listingType: {
     borderRadius: radii.md,
     backgroundColor: colors.yellowSoft,
@@ -982,7 +1023,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
-  listingTypeText: { color: colors.text, fontWeight: "800", fontSize: 13 },
+  listingTypeText: { color: colors.text, fontWeight: "700", fontSize: 12 },
   banner: { borderRadius: radii.md, padding: spacing.md },
   bannerLive: { backgroundColor: "#fef2f2", borderWidth: 1, borderColor: colors.live },
   bannerHint: { backgroundColor: colors.yellowSoft, borderWidth: 1, borderColor: colors.yellow },
@@ -996,12 +1037,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
   },
-  secondaryText: { color: colors.text, fontWeight: "800" },
+  secondaryText: { color: colors.text, fontWeight: "700" },
   pressed: { opacity: 0.75 },
   disabled: { opacity: 0.55 },
-  activeItem: { color: colors.live, fontWeight: "900", fontSize: 16, lineHeight: 22 },
-  notLive: { color: colors.text, fontWeight: "800", fontSize: 15, lineHeight: 21 },
-  subtle: { color: colors.muted, fontSize: 12 },
+  activeItem: { color: colors.live, fontWeight: "700", fontSize: 12, lineHeight: 22 },
+  notLive: { color: colors.text, fontWeight: "700", fontSize: 12, lineHeight: 21 },
+  subtle: { color: colors.muted, fontSize: 11 },
   messageBox: {
     borderWidth: 1,
     borderColor: colors.success,
@@ -1018,4 +1059,8 @@ const styles = StyleSheet.create({
     backgroundColor: "#fef2f2",
   },
   error: { color: colors.danger, fontWeight: "700", lineHeight: 20 },
+  repairCard: { backgroundColor: colors.yellowSoft, borderWidth: 1, borderColor: colors.yellow, borderRadius: radii.lg, padding: spacing.md, gap: 4 },
+  repairTitle: { color: colors.text, fontWeight: "700", fontSize: 12 },
+  repairBody: { color: colors.textSecondary, lineHeight: 19, fontSize: 12 },
+  commissionNote: { color: colors.muted, fontSize: 11, lineHeight: 17 },
 });

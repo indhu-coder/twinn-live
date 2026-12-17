@@ -1,57 +1,31 @@
-# Railway Free deploy — apply notes
+# ShopOn logo + vertical live feed + smaller fonts + black Giveaway
 
-Render demanded card + $1 verification even on the free plan, so the
-free backend host is now **Railway Free** ($5 usage/month, no card).
-Neon + Upstash + LiveKit Cloud + Netlify are unchanged.
+Apply over `shopon-splash-black-home.zip`:
+1. Close Expo.
+2. Unzip over `D:\Twinn.live\whatnot-commercial`.
+3. Restart Expo with `--clear`, hard-refresh (Ctrl+Shift+R). Frontend only — no FastAPI/Celery restart, no migration.
 
-## 1. Apply + push FIRST (Railway deploys from GitHub)
+## Logo
+- Recreated mark (pink rounded square, white S ribbon, pink play triangle) as a reusable `ShopOnLogo` component — used on the yellow splash (items fly into it), login, and home header. Her WhatsApp JPEG is not embedded.
+- Generated clean icon assets: `mobile/assets/icon.png` (1024), `adaptive-icon.png` (1024 foreground, pink background in app.json), `splash-icon.png` (1024), `favicon.png` (196), wired in `app.json`. Slug/package/bundle IDs unchanged.
 
-Unzip over `D:\Twinn.live\whatnot-commercial`, then in PowerShell:
+## Vertical live feed (Insta/Reels style)
+- Opening a live show (product tile tap or `/live/[showId]?itemId=…` deep link) lands on that show's full-height page inside the phone column.
+- Scroll/swipe down: next live show full page (web CSS scroll-snap, native paging FlatList). Scroll up: previous show. Shows ordered live-first, then upcoming, ended last, from `GET /api/shows`.
+- Each active page: black stage, seller + LIVE + 60s timer top-left, black Giveaway pill top-right, right rail (yellow heart/Boost/Clip/Wallet/Shop), left chat overlay, pinned product card, chat composer + bid bar.
+- Only the active page connects the auction socket + LiveKit. Other pages are posters (image/seller/state) with no socket/camera, so scrolling never opens parallel rooms. Chat/bid/giveaway act on the active show only.
+- Shop opens the store/queue as a sheet over the page (host pin/start there); bottom tabs hidden in the feed, back button (top-left) exits to black product home, page indicator top-centre.
+- If only the demo show exists: its page + end card "No more live shows — scroll up or back to products".
 
-```powershell
-cd D:\Twinn.live\whatnot-commercial
-git add railway.json Dockerfile.railway .dockerignore FREE-DEPLOY-GUIDE.md DEPLOY-WEB-GUIDE.md
-git status   # confirm: no .env staged, only the files above
-git commit -m "Railway free deploy config"
-git push
-```
+## Smaller fonts + black Giveaway
+- Typography reduced to mobile-app scale across screens: body 13–14, secondary 11–12, card titles 13–14, headings 17–20, prices 14–15. Splash wordmark stays large. Touch targets stay ≥44px.
+- Giveaway button: translucent black pill, subtle yellow border/shadow, yellow "🎁 Giveaway" text, top-right of the live page.
 
-## 2. Railway steps
+## Verify
+1. Cold open: yellow splash, items fly into the new pink S logo.
+2. Login/home header show the S logo; home is black 2-column product tiles with compact text.
+3. Tap a live product: full-page live room, black Giveaway pill top-right, rail right, chat left, bid bar bottom.
+4. Scroll down: next show snaps in full page (or the end card if only demo). Scroll up returns.
+5. Back button returns to products. Seller sees host controls on own show; buyer never does.
 
-1. railway.app → sign in with GitHub.
-2. **New Project → Deploy from GitHub repo** → `twinn-live`.
-   `railway.json` selects `Dockerfile.railway` (repo-root context),
-   start command binding `$PORT`, `/health` healthcheck,
-   restart on failure. If detection fails: service Settings →
-   builder Dockerfile, path `Dockerfile.railway`, healthcheck
-   `/health`. Do NOT set Root Directory to `backend`.
-3. Region Singapore if selectable.
-4. **Variables** tab — add 8: `FREE_SINGLE_SERVICE=true`,
-   `PAYMENTS_DEMO_MODE=true`, `DATABASE_URL` (Neon, as-is),
-   `REDIS_URL` (Upstash `rediss://`), `JWT_SECRET` (fresh, generated
-   locally), `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`.
-   Secrets only in Railway — never in chat or git.
-5. **Settings → Networking → Generate Domain** →
-   `https://<name>.up.railway.app` (no port).
-6. Set a $5 usage limit/alert. Free plan has no card: when the $5
-   allowance is used up the service stops until next cycle.
-7. Verify `https://<name>.up.railway.app/health` →
-   `{"status":"ok","free_single_service":"true"}`.
-
-## 3. Migrate + seed (from your machine, secrets stay local)
-
-In `backend\` PowerShell: set `$env:DATABASE_URL` (Neon) and
-`$env:REDIS_URL` (Upstash), run `alembic upgrade head`, then
-`python -m scripts.seed_demo` (expect `item_count: 10`), then
-`Remove-Item Env:DATABASE_URL, Env:REDIS_URL`. Full block in
-`FREE-DEPLOY-GUIDE.md` Step 5.
-
-## 4. Netlify
-
-`EXPO_PUBLIC_API_URL=https://<name>.up.railway.app`,
-`EXPO_PUBLIC_WS_URL=wss://<name>.up.railway.app` (no port), redeploy.
-
-Limits: service sleeps ~5–10 min after last outbound traffic (cold
-start on next visit; open link a minute before demos). If sleep
-interrupts an auction expiry, the settlement dispatcher's 60s
-pending scan re-drives it after wake. ~0.5 GB RAM / 1 vCPU.
+Prepared remotely; web export + type-check verified here, not yet tested on your Windows machine.

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../auth";
 import { colors, radii, spacing } from "../theme";
 
-export type TabKey = "home" | "categories" | "sell" | "activity" | "account";
+export type TabKey = "home" | "categories" | "sell" | "activity" | "account" | "admin";
 
 const TABS: { key: TabKey; label: string; icon: string; href: string }[] = [
   { key: "home", label: "Home", icon: "⌂", href: "/home" },
@@ -13,6 +13,7 @@ const TABS: { key: TabKey; label: string; icon: string; href: string }[] = [
   { key: "sell", label: "Sell", icon: "+", href: "/studio" },
   { key: "activity", label: "Activity", icon: "◷", href: "/activity" },
   { key: "account", label: "Account", icon: "○", href: "/account" },
+  { key: "admin", label: "Admin", icon: "⚙", href: "/admin" },
 ];
 
 function tabForPath(pathname: string): TabKey | null {
@@ -21,6 +22,7 @@ function tabForPath(pathname: string): TabKey | null {
   if (pathname.startsWith("/studio")) return "sell";
   if (pathname.startsWith("/activity") || pathname.startsWith("/orders"))
     return "activity";
+  if (pathname.startsWith("/admin")) return "admin";
   if (pathname.startsWith("/account")) return "account";
   return null;
 }
@@ -34,19 +36,25 @@ function tabForPath(pathname: string): TabKey | null {
  * the same on web and native without restructuring existing routes
  * (/live/[showId], /studio, /orders/[showId] stay as they are).
  */
-export function BottomTabBar({ active }: { active?: TabKey }) {
+export function BottomTabBar({ active, dark = false }: { active?: TabKey; dark?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const isSeller = user?.role === "seller";
-  const tabs = isSeller ? TABS : TABS.filter((tab) => tab.key !== "sell");
+  const isAdmin = user?.role === "admin" || user?.is_admin === true;
+  // Admin tab is admin-only; Sell stays seller-only. Buyers/sellers
+  // never see an Admin entry point.
+  const tabs = TABS.filter(
+    (tab) =>
+      (tab.key !== "sell" || isSeller) && (tab.key !== "admin" || isAdmin),
+  );
   const current = active ?? tabForPath(pathname);
 
   return (
     <View
       accessibilityRole="tablist"
-      style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
+      style={[styles.bar, dark && styles.barDark, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
     >
       <View style={styles.inner}>
         {tabs.map((tab) => {
@@ -64,19 +72,20 @@ export function BottomTabBar({ active }: { active?: TabKey }) {
               <View
                 style={[
                   isSell ? styles.sellButton : styles.iconWrap,
-                  selected && !isSell && styles.iconWrapSelected,
+                  selected && !isSell && (dark ? styles.iconWrapSelectedDark : styles.iconWrapSelected),
                 ]}
               >
                 <Text
                   style={[
                     isSell ? styles.sellIcon : styles.icon,
-                    selected && !isSell && styles.iconSelected,
+                    dark && !isSell && styles.iconDark,
+                    selected && !isSell && (dark ? styles.iconSelectedDark : styles.iconSelected),
                   ]}
                 >
                   {tab.icon}
                 </Text>
               </View>
-              <Text style={[styles.label, selected && styles.labelSelected]}>
+              <Text style={[styles.label, dark && styles.labelDark, selected && (dark ? styles.labelSelectedDark : styles.labelSelected)]}>
                 {tab.label}
               </Text>
             </Pressable>
@@ -97,7 +106,7 @@ const styles = StyleSheet.create({
   inner: {
     flexDirection: "row",
     width: "100%",
-    maxWidth: 760,
+    maxWidth: 430,
     alignSelf: "center",
     paddingHorizontal: spacing.sm,
   },
@@ -110,7 +119,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   iconWrapSelected: { backgroundColor: colors.yellowSoft },
-  icon: { color: colors.muted, fontSize: 20, fontWeight: "700", lineHeight: 24 },
+  icon: { color: colors.muted, fontSize: 13, fontWeight: "700", lineHeight: 24 },
   iconSelected: { color: colors.text },
   sellButton: {
     width: 48,
@@ -120,8 +129,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  sellIcon: { color: colors.onYellow, fontSize: 24, fontWeight: "900", lineHeight: 28 },
+  sellIcon: { color: colors.onYellow, fontSize: 15, fontWeight: "700", lineHeight: 28 },
   label: { color: colors.muted, fontSize: 11, fontWeight: "700" },
-  labelSelected: { color: colors.text, fontWeight: "900" },
+  labelSelected: { color: colors.text, fontWeight: "700" },
   pressed: { opacity: 0.7 },
+  barDark: { backgroundColor: colors.homeBackground, borderTopColor: colors.homeBorder },
+  iconWrapSelectedDark: { backgroundColor: colors.homeSurfaceRaised },
+  iconDark: { color: colors.homeMuted },
+  iconSelectedDark: { color: colors.brandYellow },
+  labelDark: { color: colors.homeMuted },
+  labelSelectedDark: { color: colors.homeText },
 });

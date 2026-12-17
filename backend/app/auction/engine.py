@@ -153,6 +153,12 @@ class AuctionEngine:
             ),
             "has_winner": bool(winner_id),
             "highest_bidder_name": state.get("highest_bidder_name") or None,
+            "highest_bidder_avatar_url": state.get("highest_bidder_avatar_url") or None,
+            "winner_avatar_url": (
+                (state.get("winner_avatar_url") or state.get("highest_bidder_avatar_url") or None)
+                if is_ended and winner_id
+                else None
+            ),
             # Persisted by tasks._publish_auction_ended / expire_auction
             # so pending/failed settlement survives a page refresh;
             # derived when an older hash has no stored value.

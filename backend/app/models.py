@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CHAR,
     DateTime,
     Enum,
@@ -15,7 +16,9 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    false,
     func,
+    true,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -93,6 +96,17 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    notify_email_live: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true()
+    )
+    notify_sms_live: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    is_admin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     is_active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -138,6 +152,12 @@ class Show(Base):
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set atomically when go-live notifications are claimed for this
+    # run of the show; demo reset clears it so the next run notifies
+    # again. Pins after the first never re-notify.
+    live_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -335,4 +355,51 @@ class PaymentCapture(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class SellerFollow(Base):
+    """A user following a seller for go-live notifications."""
+
+    __tablename__ = "seller_follows"
+
+    follower_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    seller_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("seller_profiles.user_id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class NotificationLog(Base):
+    """One attempted/skipped notification, for admin + debugging.
+
+    Destination is stored masked (never full email/phone in admin UI
+    beyond what the account itself shows). dedupe_key is unique so a
+    retried dispatch cannot double-send for the same go-live.
+    """
+
+    __tablename__ = "notification_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    show_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("shows.id", ondelete="CASCADE"), index=True
+    )
+    recipient_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    channel: Mapped[str] = mapped_column(String(16))  # email | sms
+    kind: Mapped[str] = mapped_column(String(32))  # follower_live | seller_live
+    status: Mapped[str] = mapped_column(String(16))  # sent | skipped | failed
+    destination_masked: Mapped[str | None] = mapped_column(String(160))
+    detail: Mapped[str | None] = mapped_column(Text)
+    dedupe_key: Mapped[str | None] = mapped_column(String(255), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
     )

@@ -6,7 +6,14 @@ export type AuthUser = {
   id: string;
   email: string;
   display_name: string;
-  role: "seller" | "buyer";
+  role: "seller" | "buyer" | "admin";
+  avatar_url?: string | null;
+  is_admin?: boolean;
+  phone?: string | null;
+  notify_email_live?: boolean;
+  notify_sms_live?: boolean;
+  email_notifications_configured?: boolean;
+  sms_notifications_configured?: boolean;
 };
 
 type AuthContextValue = {
@@ -14,6 +21,7 @@ type AuthContextValue = {
   user: AuthUser | null;
   setAccessToken: (token: string | null) => void;
   setSession: (token: string, user: AuthUser) => void;
+  updateUser: (user: AuthUser) => void;
   signOut: () => void;
 };
 
@@ -31,6 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAccessToken(token);
         setUser(nextUser);
       },
+      updateUser: (nextUser) => setUser(nextUser),
       signOut: () => {
         setAccessToken(null);
         setUser(null);

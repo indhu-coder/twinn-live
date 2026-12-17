@@ -2,10 +2,21 @@ import { useEffect, useRef, useState } from "react";
 
 import { getApiBaseUrl } from "../api";
 
-type ChatMessage = {
+export type ChatMessage = {
   id: string;
   name: string;
   text: string;
+  avatarUrl?: string | null;
+  system?: boolean;
+};
+
+export type BidHistoryEntry = {
+  id: string;
+  itemId: string | null;
+  itemTitle: string | null;
+  bidderName: string;
+  amountCents: number;
+  at: number;
 };
 
 type AuctionSocketState = {
@@ -28,6 +39,7 @@ type AuctionSocketState = {
   winnerId: string | null;
   /** Public winner label once known (sold event / gallery refresh). */
   winnerName: string | null;
+  winnerAvatarUrl: string | null;
   hasWinner: boolean;
   settlementStatus: string | null;
   /** Increments on every AUCTION_ENDED, including a late settlement
@@ -36,8 +48,18 @@ type AuctionSocketState = {
   /** Item named by the most recent AUCTION_ENDED event. */
   lastEndedItemId: string | null;
   chat: ChatMessage[];
+  /** Client-side bid history derived from live events (no endpoint yet). */
+  bidHistory: BidHistoryEntry[];
+  /** Latest toast-worthy event (pinned/bid/sold), for Toast UI. */
+  toastEvent: { message: string; key: number } | null;
+  /** Latest real giveaway awarded in this show (backend GIVEAWAY
+      event / seller run), or null when none has run yet. */
+  lastGiveaway: { title: string; winnerId: string | null; at: number } | null;
   role: "host" | "viewer";
-  placeBid: () => void;
+  connected: boolean;
+  placeBid: () => boolean;
+  /** Custom bid: amount in cents, must be >= nextMinimumBidCents. */
+  placeBidAmount: (amountCents: number) => boolean;
   sendChat: (text: string) => void;
 };
 
@@ -65,6 +87,7 @@ export function useAuctionSocket(
   showId: string,
   initialRole?: "host" | "viewer",
   accessToken?: string,
+  displayName?: string,
 ): AuctionSocketState {
   const socketRef = useRef<WebSocket | null>(null);
   const [pinnedItem, setPinnedItem] = useState<string | null>(null);
@@ -82,6 +105,7 @@ export function useAuctionSocket(
   const [frozenBidCents, setFrozenBidCents] = useState<number | null>(null);
   const [winnerId, setWinnerId] = useState<string | null>(null);
   const [winnerName, setWinnerName] = useState<string | null>(null);
+  const [winnerAvatarUrl, setWinnerAvatarUrl] = useState<string | null>(null);
   const [hasWinner, setHasWinner] = useState(false);
   const [settlementStatus, setSettlementStatus] = useState<string | null>(null);
   const [settlementEventSeq, setSettlementEventSeq] = useState(0);
@@ -94,8 +118,24 @@ export function useAuctionSocket(
   const currentBidRef = useRef(0);
   const hasWinnerRef = useRef(false);
   const [role, setRole] = useState<"host" | "viewer">("viewer");
+  const [connected, setConnected] = useState(false);
+  const bidPendingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
-  const viewerName = process.env.EXPO_PUBLIC_VIEWER_NAME ?? "Viewer";
+  const viewerName =
+    displayName?.trim() ||
+    process.env.EXPO_PUBLIC_VIEWER_NAME ||
+    "Viewer";
+  const [bidHistory, setBidHistory] = useState<BidHistoryEntry[]>([]);
+  const [toastEvent, setToastEvent] = useState<{ message: string; key: number } | null>(null);
+  const [lastGiveaway, setLastGiveaway] = useState<{ title: string; winnerId: string | null; at: number } | null>(null);
+  const pinnedItemTitleRef = useRef<string | null>(null);
+  const pushSystemChat = (text: string) =>
+    setChat((existing) => [
+      ...existing.slice(-59),
+      { id: `system-${Date.now()}-${Math.random()}`, name: "System", text, system: true },
+    ]);
+  const pushToast = (message: string) =>
+    setToastEvent({ message, key: Date.now() });
 
   const resetEndedState = () => {
     endedRef.current = false;
@@ -107,6 +147,7 @@ export function useAuctionSocket(
     setFrozenBidCents(null);
     setWinnerId(null);
     setWinnerName(null);
+    setWinnerAvatarUrl(null);
     hasWinnerRef.current = false;
     setHasWinner(false);
     setSettlementStatus(null);
@@ -147,6 +188,14 @@ export function useAuctionSocket(
         ? ((state.winner_name ?? state.highest_bidder_name) as string)
         : null;
     if (winnerLabel) setWinnerName(winnerLabel);
+    const winnerAvatar =
+      typeof (state.winner_avatar_url ?? state.highest_bidder_avatar_url) ===
+        "string" &&
+      (state.winner_avatar_url ?? state.highest_bidder_avatar_url)
+        ? ((state.winner_avatar_url ??
+            state.highest_bidder_avatar_url) as string)
+        : null;
+    if (winnerAvatar) setWinnerAvatarUrl(winnerAvatar);
     if (winner) {
       setWinnerId(winner);
       hasWinnerRef.current = true;
@@ -161,6 +210,7 @@ export function useAuctionSocket(
     } else if (typeof state.has_winner === "boolean" && !state.has_winner) {
       setWinnerId(null);
       setWinnerName(null);
+      setWinnerAvatarUrl(null);
       hasWinnerRef.current = false;
       setHasWinner(false);
       setFinalBidCents(null);
@@ -230,6 +280,7 @@ export function useAuctionSocket(
       resetEndedState();
     }
     if (typeof state.pinned_item === "string" || state.pinned_item === null) {
+      pinnedItemTitleRef.current = state.pinned_item ?? null;
       setPinnedItem(state.pinned_item ?? null);
     }
     if (typeof pinnedId === "string" || pinnedId === null) {
@@ -264,9 +315,22 @@ export function useAuctionSocket(
       if (typeof state.highest_bidder_id === "string" && state.highest_bidder_id) {
         setWinnerId(state.highest_bidder_id);
       }
-      if (typeof state.winner_name === "string" && state.winner_name) {
-        setWinnerName(state.winner_name);
-      }
+      const leaderName =
+        typeof state.winner_name === "string" && state.winner_name
+          ? state.winner_name
+          : typeof state.highest_bidder_name === "string" &&
+              state.highest_bidder_name
+            ? state.highest_bidder_name
+            : null;
+      if (leaderName) setWinnerName(leaderName);
+      const leaderAvatar =
+        typeof state.winner_avatar_url === "string" && state.winner_avatar_url
+          ? state.winner_avatar_url
+          : typeof state.highest_bidder_avatar_url === "string" &&
+              state.highest_bidder_avatar_url
+            ? state.highest_bidder_avatar_url
+            : null;
+      if (leaderAvatar) setWinnerAvatarUrl(leaderAvatar);
     }
     const endedByState =
       state.is_ended === true ||
@@ -306,9 +370,25 @@ export function useAuctionSocket(
     if (!showId) return;
     const tokenQuery = accessToken ? `?token=${encodeURIComponent(accessToken)}` : "";
     const socketUrl = `${(process.env.EXPO_PUBLIC_WS_URL ?? "ws://localhost:8000").replace(/\/+$/, "")}/ws/auctions/${showId}${tokenQuery}`;
-    const socket = new WebSocket(socketUrl);
     let active = true;
-    socketRef.current = socket;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const connect = () => {
+      if (!active) return;
+      socket = new WebSocket(socketUrl);
+      socketRef.current = socket;
+      socket.onopen = () => { attempt = 0; setConnected(true); };
+      socket.onclose = () => {
+        setConnected(false);
+        if (!active) return;
+        attempt += 1;
+        reconnectTimer = setTimeout(connect, Math.min(5000, 600 * attempt));
+      };
+      socket.onerror = () => { try { socket?.close(); } catch { /* noop */ } };
+      wireSocket(socket);
+    };
+    const wireSocket = (socket: WebSocket) => {
 
     socket.onmessage = (event) => {
       if (!active) return;
@@ -316,16 +396,46 @@ export function useAuctionSocket(
       if (message.type === "bid_accepted") {
         applyAuctionState(message);
         setBidError(null);
+        const amount =
+          typeof message.current_price_cents === "number"
+            ? message.current_price_cents
+            : currentBidRef.current;
+        const bidder =
+          typeof message.highest_bidder_name === "string" && message.highest_bidder_name
+            ? message.highest_bidder_name
+            : typeof message.winner_name === "string" && message.winner_name
+              ? message.winner_name
+              : "A buyer";
+        setBidHistory((existing) =>
+          [
+            {
+              id: `bid-${Date.now()}-${Math.random()}`,
+              itemId:
+                typeof (message.pinned_item_id ?? message.item_id) === "string"
+                  ? (message.pinned_item_id ?? message.item_id)
+                  : pinnedItemIdRef.current,
+              itemTitle: pinnedItemTitleRef.current,
+              bidderName: bidder,
+              amountCents: amount,
+              at: Date.now(),
+            },
+            ...existing,
+          ].slice(0, 50),
+        );
+        pushSystemChat(`${bidder} bid ₹${(amount / 100).toLocaleString("en-IN")}`);
       }
       if (message.type === "bid_result") {
+        if (bidPendingRef.current) { clearTimeout(bidPendingRef.current); bidPendingRef.current = null; }
         applyAuctionState(message);
         if (message.accepted) {
           setBidError(null);
+          pushToast("Bid placed — you're in the lead");
         } else {
           setBidError(describeBidError(message.reason));
         }
       }
       if (message.type === "error") {
+        if (bidPendingRef.current) { clearTimeout(bidPendingRef.current); bidPendingRef.current = null; }
         setBidError(describeBidError(message.reason));
       }
       if (message.type === "auction_state") {
@@ -336,6 +446,10 @@ export function useAuctionSocket(
         // A newly pinned item starts a fresh, unfrozen auction.
         applyAuctionState(message, { newPin: true });
         setBidError(null);
+        const title =
+          typeof message.pinned_item === "string" ? message.pinned_item : "Item";
+        pushSystemChat(`${title} pinned — 60-second auction started. Timer never extends.`);
+        pushToast("Item pinned — buyers can see it now");
       }
       if (message.type === "AUCTION_ENDED") {
         const endedId = message.pinned_item_id ?? message.item_id;
@@ -344,6 +458,24 @@ export function useAuctionSocket(
           !pinnedItemIdRef.current ||
           endedId === pinnedItemIdRef.current;
         applyAuctionState(message);
+        if (isCurrentItem) {
+          const winner =
+            typeof message.winner_name === "string" && message.winner_name
+              ? message.winner_name
+              : null;
+          const amount =
+            typeof message.final_price_cents === "number"
+              ? message.final_price_cents
+              : typeof message.frozen_price_cents === "number"
+                ? message.frozen_price_cents
+                : null;
+          pushSystemChat(
+            winner && amount != null
+              ? `Sold to ${winner} for ₹${(amount / 100).toLocaleString("en-IN")}`
+              : "Auction ended",
+          );
+          pushToast(winner ? `Sold to ${winner}` : "Auction ended");
+        }
         if (isCurrentItem) {
           setEndTimeMs(
             typeof message.end_time_ms === "number" ? message.end_time_ms : Date.now(),
@@ -364,6 +496,7 @@ export function useAuctionSocket(
           setCountdown("00:00");
         }
         setSettlementEventSeq((seq) => seq + 1);
+        pushSystemChat("Show ended by the seller");
       }
       if (message.type === "DEMO_RESET") {
         // Seller refreshed the demo: drop any frozen/sold state so
@@ -382,12 +515,31 @@ export function useAuctionSocket(
         setLastEndedItemId(null);
         setSettlementEventSeq((seq) => seq + 1);
       }
+      if (message.type === "GIVEAWAY") {
+        // Real backend giveaway: seller ran POST /giveaway, a viewer
+        // was picked from presence and awarded a free order item.
+        const title =
+          typeof message.title === "string" && message.title
+            ? message.title
+            : "Show giveaway";
+        setLastGiveaway({
+          title,
+          winnerId:
+            typeof message.winner_id === "string" ? message.winner_id : null,
+          at: Date.now(),
+        });
+        pushSystemChat(`🎁 Giveaway "${title}" awarded to a viewer!`);
+        pushToast("Giveaway awarded 🎁");
+        setSettlementEventSeq((seq) => seq + 1);
+      }
       if (message.type === "chat") {
         setChat((existing) => [
-          ...existing.slice(-39),
+          ...existing.slice(-59),
           {
             id: message.id ?? `${Date.now()}`,
             name: message.name ?? "User",
+            avatarUrl:
+              typeof message.avatar_url === "string" ? message.avatar_url : null,
             text: message.text ?? "",
           },
         ]);
@@ -397,11 +549,15 @@ export function useAuctionSocket(
       }
     };
 
+    };
+    connect();
     return () => {
       active = false;
-      socket.onmessage = null;
-      socket.close();
-      if (socketRef.current === socket) socketRef.current = null;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (bidPendingRef.current) clearTimeout(bidPendingRef.current);
+      if (socket) { socket.onmessage = null; socket.onclose = null; socket.close(); }
+      socketRef.current = null;
+      setConnected(false);
     };
     // applyAuctionState only calls state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -428,30 +584,53 @@ export function useAuctionSocket(
 
   const nextMinimumBidCents = currentBidCents + minIncrementCents;
 
-  const placeBid = () => {
+  const placeBidAmount = (amountCents: number): boolean => {
     if (endedRef.current || showEndedRef.current) {
       setBidError("This auction has ended.");
-      return;
+      return false;
+    }
+    if (!pinnedItemIdRef.current) {
+      setBidError("Waiting for the seller to pin an item.");
+      return false;
+    }
+    if (!Number.isFinite(amountCents) || amountCents < nextMinimumBidCents) {
+      setBidError(
+        `Bid at least ₹${(nextMinimumBidCents / 100).toLocaleString("en-IN")} to take the lead.`,
+      );
+      return false;
     }
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       setBidError("Not connected to the live auction yet. Please wait a moment.");
-      return;
+      return false;
     }
     setBidError(null);
+    if (bidPendingRef.current) clearTimeout(bidPendingRef.current);
+    bidPendingRef.current = setTimeout(() => {
+      bidPendingRef.current = null;
+      setBidError("Bid sent but no confirmation yet — check your connection and try again.");
+    }, 5000);
+    pushToast("Sending your bid…");
     // No bidder_id: the backend derives the bidder from the JWT subject.
     socket.send(
       JSON.stringify({
         action: "bid",
-        bid_amount: (nextMinimumBidCents / 100).toFixed(2),
+        bid_amount: (Math.round(amountCents) / 100).toFixed(2),
       }),
     );
+    return true;
   };
+
+  const placeBid = (): boolean => placeBidAmount(nextMinimumBidCents);
 
   const sendChat = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    socketRef.current?.send(
+    if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+      setBidError("Not connected to the live room yet. Please wait a moment.");
+      return;
+    }
+    socketRef.current.send(
       JSON.stringify({
         action: "chat",
         name: viewerName,
@@ -475,13 +654,19 @@ export function useAuctionSocket(
     frozenBidCents,
     winnerId,
     winnerName,
+    winnerAvatarUrl,
     hasWinner,
     settlementStatus,
     settlementEventSeq,
     lastEndedItemId,
     chat,
+    bidHistory,
+    toastEvent,
+    lastGiveaway,
     role,
+    connected,
     placeBid,
+    placeBidAmount,
     sendChat,
   };
 }

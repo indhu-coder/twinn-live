@@ -1,117 +1,70 @@
-# twinn.live — cumulative update, 2026-12-15 (apply this one)
+# ShopOn - apply this one (2026-12-17, live notifications)
 
-This single zip contains the **full project source** with everything
-from today already combined. Unzip it once over your project and you
-are up to date — no need to apply today's smaller zips in order.
+ONE cumulative package. Supersedes the admin/avatar/transparent-chat
+zip and every earlier zip. Apply only this, whether or not you
+applied any of those. Prepared remotely, not yet tested on your
+Windows machine.
 
-## This zip supersedes all of today's zips
+## New: go-live notifications (email + SMS)
+- Follow is real now: tap Follow in a seller live room. Followers
+  are notified when that seller goes live (first item pinned).
+  Later pins in the same show do not re-notify. Demo reset re-arms
+  it for the next run. The seller also gets a confirmation.
+- Account -> Live notifications: phone number, Email toggle
+  (on by default), SMS toggle. Seller Studio shows how many
+  followers will be notified.
+- Demo buyer already follows the demo seller after seeding.
+- Admin panel -> Live notifications: provider status and the log
+  (sent / skipped / failed with reason, destinations masked).
 
-You do **not** need to apply any of these separately any more
-(whether or not you already applied some of them — unzipping this
-one over the top is safe either way):
+## Turn sending on (values go in backend .env only, never chat)
+Email (works first): add SMTP_HOST, SMTP_PORT, SMTP_USER,
+SMTP_PASSWORD, SMTP_FROM. Optional: SMTP_USE_TLS, APP_BASE_URL
+(public site URL used for the join link in messages).
+SMS: either TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM,
+or SMS_WEBHOOK_URL (receives POST JSON {"to","message"}; optional
+SMS_WEBHOOK_TOKEN). India: transactional SMS to Indian numbers
+needs DLT registration and an approved template with the provider,
+so email is the quick win; SMS logs as skipped until configured.
+Restart FastAPI (and Celery worker) after editing .env. Until
+providers are set, go-live still works and every alert is logged
+as skipped with the reason - nothing is silently lost.
+Local note: notifications run through Celery locally, so keep the
+Celery worker running; free single-service hosting runs them
+in-process automatically.
 
-1. `twinn-frontend-reference-redesign.zip`
-2. `prototype-social-login.zip` (already superseded earlier today)
-3. `buyer-role-seller-camera.zip`
-4. `apk-build-prep.zip`
-5. `prototype-signup-social-login.zip`
-6. `netlify-web-deploy-prep.zip`
-7. `demo-refresh-everything.zip`
-8. `reset-demo-visible-fix.zip`
+## Also includes everything before
+- Profile pictures for seller/buyer, admin panel, transparent chat.
+- Currency options + regional estimate below rupee amounts.
+- Seller camera one-tap allow-and-go-live, buyer subscribe-only.
+- ENDED everywhere after end, sleek fonts, working bid button.
+- Yellow ShopOn splash, black tiles, vertical live feed, rail,
+  black Giveaway, viewer counts.
+- Demo admin is prototype-only: change/remove before public link.
+- Camera needs http://localhost:8081 or HTTPS; LiveKit on 7880.
 
-## What's inside (all combined)
+## Apply
+1. Close Expo AND FastAPI. MySQL/Redis/LiveKit stay running.
+2. Unzip over D:\Twinn.live\whatnot-commercial (overwrite).
+3. In D:\Twinn.live\whatnot-commercial\backend run:
+   alembic upgrade head
+   python -m scripts.seed_demo
+   Expect item_count: 10 and an admin_email line. Migration 0007
+   adds phone/notification prefs, follows, notification log.
+4. Restart FastAPI and Celery worker (new notification task).
+5. Restart Expo with --clear, hard-refresh, log in again.
 
-- Reference-style frontend (₹ prices, fixed 60-second auction timer).
-- Sign up / Log in tabs: Sign up creates a real account
-  (`POST /api/auth/register`, buyer or seller); Google / Facebook /
-  Apple buttons are prototype buttons that sign you in as the demo
-  buyer/seller (no real social auth yet).
-- Buyer role-gating: buyers see no Sell tab and no Go live; seller
-  screens are guarded (`SellerOnly`).
-- Seller camera: **My camera** preview + **Go live with camera**
-  publishes to LiveKit; buyers connect subscribe-only and see the
-  seller video. Token room is always the resolved show UUID, so
-  slug and UUID joins land in the same room.
-- Demo reset: **Reset demo show** is always visible to any logged-in
-  seller in Seller Studio, and `POST /api/shows/demo-show/reset`
-  works for any seller (buyers 403, logged-out 401). It clears demo
-  orders/escrow/captures/bids/giveaways and Redis auction/settlement
-  state, and returns the 5 demo items to Upcoming with product
-  images + descriptions.
-- For later (not needed to run locally): `netlify.toml`,
-  `backend/Dockerfile`, `DEPLOY-WEB-GUIDE.md` (web deploy),
-  `mobile/eas.json`, `mobile/app.json` (package `live.twinn.app`),
-  `APK-BUILD-GUIDE.md` (APK build).
-
-## One limitation to know
-
-**Reset works for any seller, but pinning demo items still needs
-the Demo Seller login.** Pinning checks show ownership, and the demo
-show belongs to the seeded Demo Seller — so if you reset while
-signed in as your own new seller account, switch to Demo Seller to
-pin item 1 and run the demo auction.
-
-## What this zip deliberately does NOT touch
-
-- Your `.env` files — none are included (only `mobile/.env.example`),
-  so your secrets stay exactly as they are.
-- `backend/alembic.ini` — excluded on purpose, because it contains a
-  local database password in its fallback URL. Your existing copy on
-  your machine stays untouched; migrations still work with it.
-- `node_modules`, virtualenvs, caches and build output — not
-  included, and unzipping will not delete yours.
-
-## Apply steps
-
-1. **Close** FastAPI, Celery Worker + Beat, and Expo.
-   (Restarting Celery matters: a queued settlement for an old demo
-   item must not land after the reset and recreate an order.)
-2. **Unzip this zip over** `D:\Twinn.live\whatnot-commercial`
-   (choose "replace files" if Windows asks). Your `.env` and
-   `backend\alembic.ini` are not in the zip, so they stay as-is.
-3. In the backend folder, run migrations:
-   `alembic upgrade head`
-4. Still in the backend folder, refresh the demo data:
-   `python -m scripts.seed_demo`
-   (confirm the summary shows `item_count: 5` and
-   `redis_cleared: True`)
-5. **Restart** FastAPI, Celery Worker + Beat, and Expo with
-   `--clear`.
-6. Hard-refresh the browser (Ctrl+Shift+R) and log in again.
-
-## Whole-flow verification checklist
-
-Run through this once, top to bottom:
-
-- [ ] **New buyer signup:** Sign up tab → create a new buyer account
-      → you land in the app logged in.
-- [ ] **Social prototype:** log out → tap **Google** → choose Demo
-      Buyer → you are signed in as the demo buyer.
-- [ ] **Buyer gating:** as a buyer, there is **no Sell tab and no
-      Go live** anywhere.
-- [ ] **Reset demo:** log in as any seller → Sell tab → **Reset
-      demo show** is visible → tap it, tap again to confirm →
-      "Demo refreshed — 5 items ready", and the 5 items show product
-      images + descriptions as Upcoming.
-- [ ] **Pin + bid:** log in as **Demo Seller** (needed for pinning)
-      → select item 1 → Pin & start. In the buyer window, place a
-      bid within the 60-second timer.
-- [ ] **Sold:** when the timer ends, both windows show sold-to /
-      winner name with the frozen final amount, and an order appears
-      in Post-show orders.
-- [ ] **Next item:** pin item 2 and confirm a new 60-second auction
-      starts (the previous settlement does not block it).
-- [ ] **Camera:** as Demo Seller in the live room, tap **My
-      camera** → **Go live with camera** → the buyer window shows
-      the seller video.
-
-If a step fails, note which step and exactly what you see (a
-screenshot/video is perfect) and send it back — don't re-apply the
-older zips.
-
-## Still pending (separate decisions, not in this zip)
-
-- **Backend hosting choice** for the public web link (Netlify hosts
-  only the frontend; the backend needs its own host) — see
-  `DEPLOY-WEB-GUIDE.md` inside this zip. Web link first, APK after,
-  as planned; `APK-BUILD-GUIDE.md` is inside for when we get there.
+## Verify
+1. Buyer: Account -> Live notifications, email toggle on, save.
+   (Demo buyer already follows demo seller; or tap Follow in the
+   seller live room.)
+2. Seller: Studio shows follower count. Pin first item to go live.
+3. Admin: Live notifications log shows follower email + seller
+   confirmation rows - sent if SMTP is set, otherwise skipped
+   with "email not configured" reason. Pin a second item: no new
+   rows (no spam).
+4. Add SMTP values to backend .env, restart FastAPI + Celery,
+   reset demo, go live again: rows should read sent and the email
+   should arrive.
+Send one video: buyer follow/settings -> seller go live -> admin
+notification log.

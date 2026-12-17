@@ -32,3 +32,6 @@ celerybeat-schedule.*
 Thumbs.db
 .vscode/
 .idea/
+
+# Uploaded profile pictures (runtime state)
+backend/uploads/

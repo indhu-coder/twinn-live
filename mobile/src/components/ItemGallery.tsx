@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { colors, radii, spacing, typography } from "../theme";
 import { ItemImage } from "./ItemImage";
+import { EstimateText } from "../currency";
 
 export type ShowItem = {
   item_id: string;
@@ -19,6 +20,7 @@ export type ShowItem = {
   /** Public winner label; never a full email. Present for sold items
    * and for ended items whose settlement is still pending/failed. */
   winner_name?: string | null;
+  winner_avatar_url?: string | null;
   /** Highest bid amount (decimal string), settled or not. */
   highest_bid?: string | null;
   /** live | pending | sold | unsold | failed */
@@ -50,6 +52,9 @@ type Props = {
   endedHasWinner?: boolean;
   /** Winner label from the ended event, before API refresh lands. */
   endedWinnerName?: string | null;
+  /** Local save/bookmark toggle (prototype, on-device). */
+  savedItemIds?: Set<string>;
+  onToggleSaveItem?: (item: ShowItem) => void;
 };
 
 export function itemStatusLabel(status: string): string {
@@ -105,6 +110,8 @@ export function ItemGallery({
   endedFinalPriceCents,
   endedHasWinner = false,
   endedWinnerName,
+  savedItemIds,
+  onToggleSaveItem,
 }: Props) {
   return (
     <View style={styles.window}>
@@ -236,6 +243,11 @@ export function ItemGallery({
                             ? `Winning bid by ${winnerName} — ${formatPrice(item.highest_bid, currency)}`
                             : `Starts at ${formatPrice(item.starting_price, currency)}`}
                     </Text>
+                    <EstimateText
+                      inrAmount={Number(
+                        finalPrice ?? item.highest_bid ?? item.starting_price,
+                      )}
+                    />
                     {isSelected ? (
                       <Text style={styles.selectedText}>
                         Selected — tap Start auction below
@@ -245,6 +257,19 @@ export function ItemGallery({
                     ) : null}
                   </View>
                 </Pressable>
+                {onToggleSaveItem ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${savedItemIds?.has(item.item_id) ? "Remove" : "Save"} ${item.title}`}
+                    accessibilityState={{ selected: Boolean(savedItemIds?.has(item.item_id)) }}
+                    onPress={() => onToggleSaveItem(item)}
+                    style={({ pressed }) => [styles.saveButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.saveButtonText}>
+                      {savedItemIds?.has(item.item_id) ? "♥ Saved" : "♡ Save"}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {onStartItem && item.status === "draft" ? (
                   <Pressable
                     accessibilityRole="button"
@@ -279,7 +304,7 @@ export function ItemGallery({
                         !isActive && styles.joinButtonTextUpcoming,
                       ]}
                     >
-                      {isActive ? "Join auction" : "Join when live"}
+                      {isActive ? "Join auction" : "Join show"}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -304,8 +329,7 @@ const styles = StyleSheet.create({
   },
   card: {
     flexGrow: 1,
-    flexBasis: 220,
-    maxWidth: 340,
+    flexBasis: "47%",
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radii.lg,
@@ -322,7 +346,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
-  title: { flex: 1, color: colors.text, fontSize: 16, fontWeight: "800" },
+  title: { flex: 1, color: colors.text, fontSize: 12, fontWeight: "700" },
   statusPill: {
     borderRadius: radii.pill,
     borderWidth: 1,
@@ -332,12 +356,12 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   statusPillLive: { borderColor: colors.live, backgroundColor: colors.live },
-  statusText: { color: colors.textSecondary, fontSize: 11, fontWeight: "900" },
+  statusText: { color: colors.textSecondary, fontSize: 11, fontWeight: "700" },
   statusTextLive: { color: colors.onAccent },
-  description: { color: colors.muted, fontSize: 13, lineHeight: 18 },
-  price: { color: colors.text, fontSize: 15, fontWeight: "900" },
-  selectedText: { color: colors.warning, fontSize: 12, fontWeight: "800" },
-  tapHint: { color: colors.muted, fontSize: 12 },
+  description: { color: colors.muted, fontSize: 12, lineHeight: 18 },
+  price: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  selectedText: { color: colors.warning, fontSize: 11, fontWeight: "700" },
+  tapHint: { color: colors.muted, fontSize: 11 },
   joinButton: {
     minHeight: 46,
     borderRadius: radii.pill,
@@ -346,7 +370,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   joinButtonUpcoming: { backgroundColor: colors.text },
-  joinButtonText: { color: colors.onYellow, fontWeight: "900", fontSize: 15 },
+  joinButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 12 },
   joinButtonTextUpcoming: { color: colors.onAccent },
   startButton: {
     minHeight: 46,
@@ -355,7 +379,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  startButtonText: { color: colors.onYellow, fontWeight: "900", fontSize: 15 },
+  startButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 12 },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.75 },
+  saveButton: {
+    minHeight: 44,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  saveButtonText: { color: colors.text, fontWeight: "700", fontSize: 12 },
 });

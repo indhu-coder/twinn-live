@@ -13,6 +13,7 @@ import { apiRequest } from "../api";
 import { useAuth } from "../auth";
 import { BottomTabBar } from "../components/BottomTabBar";
 import { formatPrice } from "../components/ItemGallery";
+import { EstimateText } from "../currency";
 import { ItemImage } from "../components/ItemImage";
 import { card, colors, radii, spacing, typography } from "../theme";
 
@@ -178,6 +179,7 @@ export function PostShowOrdersScreen() {
               ? ` for ${formatPrice(entry.amount, entry.currency)}`
               : ""}
           </Text>
+          {entry.amount ? <EstimateText inrAmount={Number(entry.amount)} /> : null}
           <Text style={styles.subtle}>
             The auction ended and the amount is frozen; the order is
             created when payment settlement completes. This page refreshes
@@ -235,9 +237,12 @@ export function PostShowOrdersScreen() {
           </View>
           <View style={styles.summary}>
             <Text style={styles.summaryText}>Order total</Text>
-            <Text style={styles.summaryValue}>
-              {formatPrice(order.total_amount, order.currency)}
-            </Text>
+            <View>
+              <Text style={styles.summaryValue}>
+                {formatPrice(order.total_amount, order.currency)}
+              </Text>
+              <EstimateText inrAmount={Number(order.total_amount)} />
+            </View>
           </View>
           {order.status !== "paid" ? (
             <Text style={styles.subtle}>
@@ -282,7 +287,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     width: "100%",
-    maxWidth: 760,
+    maxWidth: 430,
     alignSelf: "center",
     backgroundColor: colors.background,
     padding: spacing.xl,
@@ -294,8 +299,8 @@ const styles = StyleSheet.create({
   card: { ...card, gap: spacing.md },
   orderHeader: { flexDirection: "row", justifyContent: "space-between", gap: 10 },
   buyer: { flex: 1 },
-  buyerName: { color: colors.text, fontSize: 17, fontWeight: "800" },
-  subtle: { color: colors.muted, fontSize: 12 },
+  buyerName: { color: colors.text, fontSize: 13, fontWeight: "700" },
+  subtle: { color: colors.muted, fontSize: 11 },
   statusPill: {
     alignSelf: "flex-start",
     backgroundColor: colors.yellowSoft,
@@ -305,7 +310,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  status: { color: colors.text, fontSize: 11, fontWeight: "900", letterSpacing: 1, textTransform: "uppercase" },
+  status: { color: colors.text, fontSize: 11, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" },
   itemRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -316,11 +321,11 @@ const styles = StyleSheet.create({
   },
   itemThumb: { width: 64 },
   itemText: { flex: 1, gap: 2 },
-  itemTitle: { color: colors.text, fontWeight: "800" },
+  itemTitle: { color: colors.text, fontWeight: "700" },
   summary: { flexDirection: "row", justifyContent: "space-between" },
   summaryText: { color: colors.muted },
-  summaryValue: { color: colors.text, fontWeight: "800" },
-  tracking: { color: colors.success, fontWeight: "800" },
+  summaryValue: { color: colors.text, fontWeight: "700" },
+  tracking: { color: colors.success, fontWeight: "700" },
   button: {
     minHeight: 52,
     justifyContent: "center",
@@ -328,7 +333,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.text,
   },
-  buttonText: { color: colors.onAccent, fontWeight: "900" },
+  buttonText: { color: colors.onAccent, fontWeight: "700" },
   secondaryButton: {
     minHeight: 48,
     justifyContent: "center",
@@ -339,7 +344,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
   },
-  secondaryText: { color: colors.text, fontWeight: "800" },
+  secondaryText: { color: colors.text, fontWeight: "700" },
   pendingCard: {
     ...card,
     gap: spacing.sm,
@@ -347,8 +352,8 @@ const styles = StyleSheet.create({
     borderColor: colors.yellow,
     backgroundColor: colors.yellowSoft,
   },
-  pendingTitle: { color: colors.text, fontSize: 16, fontWeight: "900" },
-  pendingBuyer: { color: colors.text, fontSize: 17, fontWeight: "800" },
+  pendingTitle: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  pendingBuyer: { color: colors.text, fontSize: 13, fontWeight: "700" },
   noticeBox: {
     borderWidth: 1,
     borderColor: colors.success,
@@ -360,7 +365,7 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.75 },
   disabled: { opacity: 0.55 },
   stateCard: { ...card, alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xl },
-  emptyTitle: { color: colors.text, fontSize: 17, fontWeight: "800" },
+  emptyTitle: { color: colors.text, fontSize: 13, fontWeight: "700" },
   empty: { color: colors.muted, textAlign: "center", lineHeight: 20 },
   errorBox: {
     borderWidth: 1,

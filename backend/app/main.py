@@ -4,11 +4,15 @@ import os
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from redis.asyncio import ConnectionPool, Redis
 
 from app.auction.api import router as auction_router
 from app.auction.engine import AuctionEngine
-from app.auth import router as auth_router
+from app.admin import router as admin_router
+from app.notifications import router as follows_router
+from app.auth import AVATAR_UPLOAD_DIR, router as auth_router
 from app.config import FREE_SINGLE_SERVICE
 from app.payment_api import router as payments_router
 from app.payments import PaymentGateway
@@ -66,12 +70,24 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(admin_router)
+app.include_router(follows_router)
 app.include_router(auth_router, prefix="/api")
 app.include_router(auth_router)
 app.include_router(auction_router)
 app.include_router(payments_router)
 app.include_router(shows_router)
 app.include_router(shipping_router)
+
+# Uploaded profile pictures (backend/uploads/avatars). Created on
+# import so the mount never fails on a fresh checkout.
+AVATAR_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/uploads/avatars",
+    StaticFiles(directory=str(AVATAR_UPLOAD_DIR)),
+    name="avatars",
+)
+
 
 @app.get("/health")
 async def health() -> dict[str, str]:

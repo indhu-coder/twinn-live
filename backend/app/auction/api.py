@@ -38,6 +38,16 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
     engine = websocket.app.state.auction_engine
     pubsub = engine.redis.pubsub()
     await pubsub.subscribe(engine._channel(auction_id))
+    # Send current state immediately after subscribing: a pin that
+    # landed between the client's REST fetch and socket connect was
+    # previously missed forever, leaving the buyer on "Awaiting"
+    # with no working Bid button.
+    try:
+        initial_state = await engine.get_state(auction_id)
+    except Exception:
+        initial_state = None
+    if initial_state is not None:
+        await websocket.send_json({"type": "auction_state", **initial_state})
     presence_member: str | None = None
     authorization = websocket.headers.get("authorization", "")
     token = (
@@ -83,13 +93,28 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
                 if payload.get("action") == "chat":
                     text = str(payload.get("text", "")).strip()
                     if text:
+                        # Name/avatar come from the authenticated user
+                        # row, never trusted from the client payload.
+                        chat_name = str(payload.get("name") or "Viewer")
+                        chat_avatar = None
+                        if presence_member is not None:
+                            async with AsyncSessionLocal() as session:
+                                sender = await session.get(
+                                    User, uuid.UUID(presence_member)
+                                )
+                            if sender is not None:
+                                chat_name = safe_winner_name(
+                                    sender.display_name, sender.email
+                                )
+                                chat_avatar = sender.avatar_url
                         await engine.redis.publish(
                             engine._channel(auction_id),
                             json.dumps(
                                 {
                                     "type": "chat",
                                     "id": f"{presence_member or 'viewer'}-{asyncio.get_running_loop().time()}",
-                                    "name": str(payload.get("name") or "Viewer"),
+                                    "name": chat_name,
+                                    "avatar_url": chat_avatar,
                                     "text": text[:500],
                                 },
                                 separators=(",", ":"),
@@ -173,7 +198,10 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
                             mapping={
                                 "highest_bidder_name": safe_winner_name(
                                     bidder.display_name, bidder.email
-                                )
+                                ),
+                                "highest_bidder_avatar_url": (
+                                    bidder.avatar_url or ""
+                                ),
                             },
                         )
                 except Exception:

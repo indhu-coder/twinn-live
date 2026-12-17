@@ -10,10 +10,13 @@ export type ShowSummary = {
   currency: string;
   seller_id: string;
   seller_name: string;
+  seller_avatar_url?: string | null;
   item_count: number;
   item_titles?: string[];
   /** True only while an item auction is actually running. */
   is_live?: boolean;
+  /** Real presence count while live; null/undefined = unknown. */
+  viewer_count?: number | null;
   cover_image_url?: string | null;
   cover_item_title?: string | null;
   starting_price?: string | null;
@@ -181,6 +184,7 @@ export type CategorySummary = {
   category: string;
   productCount: number;
   showCount: number;
+  liveCount: number;
   coverItem: ShowItem | null;
   coverImageUrl: string | null;
 };
@@ -201,6 +205,7 @@ export function availableCategories(
     for (const category of showCategories(show)) present.add(category);
   return [
     "For You",
+    ...(shows.length > 1 ? ["Trending"] : []),
     ...(shows.some((show) => isShowLive(show)) ? ["Live Now"] : []),
     ...PRODUCT_CATEGORIES.filter((category) => present.has(category)),
   ];
@@ -213,13 +218,15 @@ export function categorySummaries(
 ): CategorySummary[] {
   return availableCategories(shows, products).map((category) => {
     const matching =
-      category === "For You"
+      category === "For You" || category === "Trending"
         ? products
         : category === "Live Now"
-          ? products.filter((item) => item.status === "active")
+          ? products.filter(
+              (item) => item.status === "active" || item.status === "draft",
+            )
           : products.filter((item) => itemCategory(item) === category);
     const showCount =
-      category === "For You"
+      category === "For You" || category === "Trending"
         ? shows.length
         : category === "Live Now"
           ? shows.filter((show) => isShowLive(show)).length
@@ -232,14 +239,24 @@ export function categorySummaries(
       (show) =>
         show.cover_image_url &&
         (category === "For You" ||
+          category === "Trending" ||
           (category === "Live Now"
             ? isShowLive(show)
             : showCategories(show).includes(category))),
     );
+    const liveCount = shows.filter(
+      (show) =>
+        isShowLive(show) &&
+        (category === "For You" ||
+          category === "Trending" ||
+          category === "Live Now" ||
+          showCategories(show).includes(category)),
+    ).length;
     return {
       category,
       productCount: matching.length,
       showCount,
+      liveCount,
       coverItem,
       coverImageUrl: coverItem?.image_url ?? coverShow?.cover_image_url ?? null,
     };
@@ -298,12 +315,22 @@ export function filterShows(
   } else if (category !== "For You") {
     result = result.filter((show) => showCategories(show).includes(category));
   }
+  if (category === "For You") {
+    // Live first, then upcoming by start time, ended last.
+    const rank = (show: ShowSummary) =>
+      isShowLive(show) ? 0 : show.status === "ended" ? 2 : 1;
+    result = [...result].sort((a, b) => {
+      const delta = rank(a) - rank(b);
+      if (delta !== 0) return delta;
+      return (a.starts_at ?? "").localeCompare(b.starts_at ?? "");
+    });
+  }
   if (query) {
     result = result.filter((show) =>
       [
         show.title,
         show.seller_name,
-        showCategory(show),
+        ...showCategories(show),
         show.cover_item_title ?? "",
         show.live_item?.title ?? "",
         ...(show.item_titles ?? []),
@@ -336,8 +363,12 @@ export async function fetchDemoShowId(): Promise<string> {
 export type DemoShow = {
   show_id: string;
   title: string;
+  seller_name?: string;
+  seller_avatar_url?: string | null;
   status: string;
   currency: string;
+  viewer_count?: number | null;
+  giveaway_entries?: number | null;
   items: ShowItem[];
 };
 
@@ -353,8 +384,12 @@ export async function fetchDemoShow(): Promise<DemoShow> {
   return {
     show_id: show.show_id,
     title: show.title ?? "Demo show",
+    seller_name: show.seller_name,
+    seller_avatar_url: show.seller_avatar_url ?? null,
     status: show.status ?? "scheduled",
     currency: show.currency ?? "INR",
+    viewer_count: show.viewer_count ?? null,
+    giveaway_entries: show.giveaway_entries ?? null,
     items: show.items ?? [],
   };
 }

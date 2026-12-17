@@ -94,6 +94,11 @@ async def test_seeded_demo_users_authenticate_and_support_concurrent_logins(
                 "email": SELLER_EMAIL,
                 "display_name": "Demo Seller",
                 "role": "seller",
+                "avatar_url": None,
+                "is_admin": False,
+                "phone": None,
+                "notify_email_live": True,
+                "notify_sms_live": False,
             }
 
         buyer_response = await client.post(

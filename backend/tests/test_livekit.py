@@ -30,6 +30,18 @@ def test_host_and_viewer_tokens_have_expected_publish_permissions(monkeypatch):
     assert viewer_claims["video"]["roomJoin"] is True
     assert viewer_claims["video"]["canPublish"] is False
     assert viewer_claims["video"]["canSubscribe"] is True
+    # Host may publish camera+mic only; viewer publishes nothing.
+    assert set(host_claims["video"]["canPublishSources"]) == {
+        "camera",
+        "microphone",
+    }
+    assert not viewer_claims["video"].get("canPublishSources")
+    assert host_claims["video"]["canPublishData"] is True
+    assert viewer_claims["video"].get("canPublishData") in (False, None)
+    # Identity/name carried for participant labels; bounded TTL.
+    assert host_claims["sub"] == "seller-123"
+    assert viewer_claims["sub"] == "buyer-123"
+    assert 0 < host_claims["exp"] - host_claims["nbf"] <= 2 * 3600 + 60
 
 
 def test_show_token_rooms_by_resolved_uuid_for_slug_and_uuid(monkeypatch):

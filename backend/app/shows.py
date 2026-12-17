@@ -19,6 +19,7 @@ from app.db import AsyncSessionLocal
 from app.demo_reset import reset_demo_show
 from app.display_names import safe_winner_name
 from app.livekit import create_room_token, livekit_server_url
+from app.notifications import enqueue_live_notifications
 from app.settlement_state import (
     make_snapshot,
     normalize_settlement_status,
@@ -130,7 +131,10 @@ async def _get_show_by_id_or_slug(db: AsyncSession, show_id: str) -> Show:
         show = await db.scalar(
             select(Show)
             .where(Show.title == DEMO_SHOW_TITLE)
-            .options(selectinload(Show.items))
+            .options(
+                selectinload(Show.items),
+                selectinload(Show.seller).selectinload(SellerProfile.user),
+            )
             .order_by(Show.created_at, Show.id)
         )
     else:
@@ -141,7 +145,10 @@ async def _get_show_by_id_or_slug(db: AsyncSession, show_id: str) -> Show:
         show = await db.scalar(
             select(Show)
             .where(Show.id == show_uuid)
-            .options(selectinload(Show.items))
+            .options(
+                selectinload(Show.items),
+                selectinload(Show.seller).selectinload(SellerProfile.user),
+            )
         )
 
     if show is None:
@@ -204,6 +211,44 @@ def _redis_client(request):
     return getattr(engine, "redis", None)
 
 
+async def _viewer_count(request, show_id) -> int | None:
+    """Real presence count for a show, or None when unknown.
+
+    Presence is the Redis set the auction socket maintains
+    (``show:{id}:presence``, authenticated buyers only; the seller is
+    excluded on join). Returning None instead of 0 when Redis is
+    unreachable lets clients show "Live" without inventing a number.
+    """
+    redis = _redis_client(request)
+    if redis is None:
+        return None
+    try:
+        return int(await redis.scard(f"show:{show_id}:presence"))
+    except Exception:
+        logger.exception("Failed to read presence for show %s", show_id)
+        return None
+
+
+def _seller_label(show: Show) -> str:
+    seller = show.seller
+    if seller is not None:
+        store = (seller.store_name or "").strip()
+        if store:
+            return store
+        if seller.user is not None:
+            label = safe_winner_name(seller.user.display_name, seller.user.email)
+            if label:
+                return label
+    return "ShopOn seller"
+
+
+def _seller_avatar_url(show: Show) -> str | None:
+    seller = show.seller
+    if seller is not None and seller.user is not None:
+        return seller.user.avatar_url
+    return None
+
+
 async def _settlement_states_for(request, items) -> dict:
     """Per-item settlement status for items that may be pending/failed.
 
@@ -256,6 +301,7 @@ async def _item_payloads(
                     Order.buyer_id,
                     User.display_name,
                     User.email,
+                    User.avatar_url,
                 )
                 .join(Order, Order.id == OrderItem.order_id)
                 .join(User, User.id == Order.buyer_id)
@@ -263,8 +309,13 @@ async def _item_payloads(
             )
         ).all()
         final_prices = {
-            item_id: (unit_price, buyer_id, safe_winner_name(display_name, email))
-            for item_id, unit_price, buyer_id, display_name, email in rows
+            item_id: (
+                unit_price,
+                buyer_id,
+                safe_winner_name(display_name, email),
+                avatar_url,
+            )
+            for item_id, unit_price, buyer_id, display_name, email, avatar_url in rows
         }
     # Highest persisted bid per non-draft item.
     highest_bids: dict = {}
@@ -280,16 +331,22 @@ async def _item_payloads(
                     Bid.bidder_id,
                     User.display_name,
                     User.email,
+                    User.avatar_url,
                 )
                 .join(User, User.id == Bid.bidder_id)
                 .where(Bid.item_id.in_(bid_item_ids))
                 .order_by(Bid.amount.desc(), Bid.created_at.desc())
             )
         ).all()
-        for item_id, amount, bidder_id, display_name, email in rows:
+        for item_id, amount, bidder_id, display_name, email, avatar_url in rows:
             highest_bids.setdefault(
                 item_id,
-                (amount, bidder_id, safe_winner_name(display_name, email)),
+                (
+                    amount,
+                    bidder_id,
+                    safe_winner_name(display_name, email),
+                    avatar_url,
+                ),
             )
     # Redis state describes the currently/last pinned item of this show.
     state = auction_state or {}
@@ -302,15 +359,19 @@ async def _item_payloads(
     state_winner_name = state.get("winner_name") or state.get(
         "highest_bidder_name"
     )
-    if state_winner_id and not state_winner_name:
+    state_winner_avatar = state.get("winner_avatar_url") or state.get(
+        "highest_bidder_avatar_url"
+    )
+    if state_winner_id and (not state_winner_name or not state_winner_avatar):
         try:
             winner = await db.get(User, uuid.UUID(str(state_winner_id)))
         except (TypeError, ValueError):
             winner = None
         if winner is not None:
-            state_winner_name = safe_winner_name(
+            state_winner_name = state_winner_name or safe_winner_name(
                 winner.display_name, winner.email
             )
+            state_winner_avatar = state_winner_avatar or winner.avatar_url
     state_price_cents = state.get("final_price_cents") or state.get(
         "frozen_price_cents"
     ) or state.get("current_price_cents")
@@ -327,12 +388,12 @@ async def _item_payloads(
         item_settlement_status = _normalize_settlement_status(
             item_settlement.get("status")
         )
-        winner_id = winner_name = highest_bid = None
+        winner_id = winner_name = winner_avatar = highest_bid = None
         if item.status != AuctionItemStatus.DRAFT:
             if order is not None:
-                highest_bid, winner_id, winner_name = order
+                highest_bid, winner_id, winner_name, winner_avatar = order
             elif highest is not None:
-                highest_bid, winner_id, winner_name = highest
+                highest_bid, winner_id, winner_name, winner_avatar = highest
             elif item_settlement.get("winner_id"):
                 winner_id = item_settlement["winner_id"]
                 winner_name = item_settlement.get("winner_name")
@@ -343,17 +404,19 @@ async def _item_payloads(
             elif is_state_item and state_winner_id:
                 winner_id = state_winner_id
                 winner_name = state_winner_name
+                winner_avatar = state_winner_avatar
                 if state_price_cents:
                     highest_bid = (Decimal(int(state_price_cents)) / 100).quantize(Decimal("0.01"))
-            if winner_id and not winner_name:
+            if winner_id and (not winner_name or not winner_avatar):
                 try:
                     winner = await db.get(User, uuid.UUID(str(winner_id)))
                 except (TypeError, ValueError):
                     winner = None
                 if winner is not None:
-                    winner_name = safe_winner_name(
+                    winner_name = winner_name or safe_winner_name(
                         winner.display_name, winner.email
                     )
+                    winner_avatar = winner_avatar or winner.avatar_url
         # A DRAFT item is upcoming, full stop: stale Redis/settlement
         # records from before a demo reset must never mark it ended.
         auction_ended = bool(
@@ -417,6 +480,7 @@ async def _item_payloads(
                 ),
                 "winner_id": str(winner_id) if winner_id else None,
                 "winner_name": winner_name,
+                "winner_avatar_url": winner_avatar,
                 "settlement_status": settlement_status,
                 "is_auction_ended": auction_ended,
                 "auction_end_time_ms": (
@@ -427,7 +491,9 @@ async def _item_payloads(
     return payloads
 
 
-def _show_summary(show: Show, auction_state: dict | None = None) -> dict:
+def _show_summary(
+    show: Show, auction_state: dict | None = None, viewer_count: int | None = None
+) -> dict:
     """Feed-card payload for one show (home live feed).
 
     The cover image is the currently live item's image when there is
@@ -484,14 +550,7 @@ def _show_summary(show: Show, auction_state: dict | None = None) -> dict:
     cover_item = live_item or next(
         (item for item in items if item.image_url), None
     ) or (items[0] if items else None)
-    seller = show.seller
-    seller_name = None
-    if seller is not None:
-        seller_name = (seller.store_name or "").strip() or None
-        if seller_name is None and seller.user is not None:
-            seller_name = safe_winner_name(
-                seller.user.display_name, seller.user.email
-            )
+    seller_name = _seller_label(show)
     return {
         "show_id": str(show.id),
         "title": show.title,
@@ -504,7 +563,11 @@ def _show_summary(show: Show, auction_state: dict | None = None) -> dict:
         "is_live": live_item is not None,
         "currency": show.currency,
         "seller_id": str(show.seller_id),
-        "seller_name": seller_name or "Twinn seller",
+        "seller_name": seller_name,
+        "seller_avatar_url": _seller_avatar_url(show),
+        # Real presence count while live; None = unknown (clients
+        # show the Live pill without a number, never a fake count).
+        "viewer_count": viewer_count if live_item is not None else None,
         "item_count": len(items),
         # Titles let the feed match a show to every category its
         # items belong to (e.g. demo collectibles + Nike sneakers).
@@ -572,7 +635,15 @@ async def list_shows(
             if show.status == ShowStatus.LIVE
             else None
         )
-        summaries.append(_show_summary(show, state))
+        summaries.append(
+            _show_summary(
+                show,
+                state,
+                await _viewer_count(request, show.id)
+                if show.status == ShowStatus.LIVE
+                else None,
+            )
+        )
     return {"shows": summaries}
 
 
@@ -629,6 +700,7 @@ async def get_show(
         auction_state,
         await _settlement_states_for(request, show.items),
     )
+    viewer_count = await _viewer_count(request, show.id)
     return {
         "show_id": str(show.id),
         "title": show.title,
@@ -647,6 +719,12 @@ async def get_show(
         ),
         "currency": show.currency,
         "seller_id": str(show.seller_id),
+        "seller_name": _seller_label(show),
+        "seller_avatar_url": _seller_avatar_url(show),
+        # Presence = viewers in the room and, for the giveaway,
+        # the pool a winner is picked from. None when unknown.
+        "viewer_count": viewer_count,
+        "giveaway_entries": viewer_count,
         "items": items,
     }
 
@@ -900,7 +978,9 @@ async def start_next_auction_item(
     # snapshot and start this item now. Only a genuinely live auction
     # blocks (409), and unverifiable Redis state blocks safely (503).
     previous_snapshots = await _finalize_active_items(request, db, show)
-
+    # Go-live moment = first pin of a scheduled show. Later pins in
+    # the same live show must not re-notify followers.
+    going_live = show.status == ShowStatus.SCHEDULED
     item.status = AuctionItemStatus.ACTIVE
     show.status = ShowStatus.LIVE
     await db.flush()
@@ -928,6 +1008,12 @@ async def start_next_auction_item(
         await db.rollback()
         raise HTTPException(status_code=503, detail="Unable to initialize the live auction") from exc
     await db.commit()
+
+    if going_live:
+        # Fire-and-forget: followers + seller confirmation by
+        # email/SMS per prefs. Never blocks or fails the go-live;
+        # unconfigured providers are logged as skipped.
+        enqueue_live_notifications(show.id)
 
     # Previous settlements run in the background from their snapshots;
     # they cannot touch this new auction's Redis state.
@@ -1072,15 +1158,9 @@ async def run_giveaway(
     }
 
 
-@router.post("/{show_id}/end")
-async def end_show(
-    show_id: str,
-    request: Request,
-    user: dict = Depends(get_authenticated_user),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    seller_id = _authenticated_user_id(user)
-    show = await _owned_show(db, show_id, seller_id, lock=True)
+async def _end_show(db: AsyncSession, request: Request, show: Show) -> dict:
+    """End a show (owner seller or admin): expire auction, snapshot
+    settlement, broadcast SHOW_ENDED. Shared by seller + admin routes."""
     if show.status == ShowStatus.CANCELLED:
         raise HTTPException(status_code=409, detail="Cancelled shows cannot be ended")
     engine = request.app.state.auction_engine
@@ -1176,6 +1256,19 @@ async def end_show(
         "settlement_task_id": settlement_task_id,
         "settlements": settlements,
     }
+
+
+
+@router.post("/{show_id}/end")
+async def end_show(
+    show_id: str,
+    request: Request,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    seller_id = _authenticated_user_id(user)
+    show = await _owned_show(db, show_id, seller_id, lock=True)
+    return await _end_show(db, request, show)
 
 
 @router.post("/{show_id}/retry-settlement")
@@ -1488,7 +1581,7 @@ async def get_show_token(
         display_name = (
             safe_winner_name(account.display_name, account.email)
             if account is not None
-            else "Twinn viewer"
+            else "ShopOn viewer"
         )
     # Always room by the resolved show UUID: a seller joining via the
     # "demo-show" slug and a buyer joining via the UUID must land in

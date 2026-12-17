@@ -13,6 +13,7 @@ import {
 import { getApiBaseUrl } from "../src/api";
 import { useAuth } from "../src/auth";
 import { card, colors, input, radii, spacing, typography } from "../src/theme";
+import { ShopOnLogo, ShopOnWordmark } from "../src/components/ShopOnLogo";
 
 type AuthMode = "signup" | "login";
 type AccountRole = "buyer" | "seller";
@@ -45,6 +46,8 @@ export default function IndexScreen() {
   const [accountRole, setAccountRole] = useState<AccountRole>("buyer");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [forgotNote, setForgotNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [busyKind, setBusyKind] = useState<"login" | "register" | null>(null);
@@ -74,7 +77,7 @@ export default function IndexScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const result: unknown = await response.json();
+      const result: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const detail =
           result && typeof result === "object" && "detail" in result
@@ -116,7 +119,7 @@ export default function IndexScreen() {
         !result.user ||
         typeof result.user !== "object" ||
         !("role" in result.user) ||
-        (result.user.role !== "seller" && result.user.role !== "buyer")
+        (result.user.role !== "seller" && result.user.role !== "buyer" && result.user.role !== "admin")
       ) {
         throw new Error(
           kind === "register"
@@ -128,7 +131,9 @@ export default function IndexScreen() {
         id?: unknown;
         email?: unknown;
         display_name?: unknown;
-        role: "seller" | "buyer";
+        role: "seller" | "buyer" | "admin";
+        avatar_url?: unknown;
+        is_admin?: unknown;
       };
       setSession(result.access_token, {
         id: typeof profile.id === "string" ? profile.id : "",
@@ -136,13 +141,19 @@ export default function IndexScreen() {
         display_name:
           typeof profile.display_name === "string" ? profile.display_name : "",
         role: profile.role,
+        avatar_url:
+          typeof profile.avatar_url === "string" ? profile.avatar_url : null,
+        is_admin: profile.is_admin === true || profile.role === "admin",
       });
       router.replace("/home" as never);
     } catch (err) {
       console.error(kind === "register" ? "Sign up failed:" : "Login failed:", err);
       setError(
-        err instanceof Error
-          ? err.message
+        err instanceof Error &&
+          /failed to fetch|network|load failed/i.test(err.message)
+          ? "Cannot reach the ShopOn backend. Check FastAPI is running on port 8000, then try again."
+          : err instanceof Error
+            ? err.message
           : err && typeof err === "object" && "message" in err &&
               typeof err.message === "string"
             ? err.message
@@ -218,21 +229,19 @@ export default function IndexScreen() {
       <View style={styles.shell}>
         <View style={styles.hero}>
           <View style={styles.brandRow}>
-            <View style={styles.brandMark}>
-              <Text style={styles.brandMarkText}>T</Text>
-            </View>
+            <ShopOnLogo size={44} />
             <View>
-              <Text style={styles.wordmark}>twinn</Text>
-              <Text style={styles.brandName}>AI twin live commerce</Text>
+              <ShopOnWordmark size={26} />
+              <Text style={styles.brandName}>Every Win Matters</Text>
             </View>
             <View style={styles.livePill}>
               <Text style={styles.livePillText}>PROTOTYPE</Text>
             </View>
           </View>
-          <Text style={styles.heading}>Your AI twin goes live. You keep selling.</Text>
+          <Text style={styles.heading}>Watch on ShopOn. Bid live, win live.</Text>
           <Text style={styles.subheading}>
-            Create a digital twin that livestreams, pins products, and takes
-            bids around the clock.
+            Scroll live products, tap one to enter its show, and bid before
+            the 60-second timer runs out.
           </Text>
         </View>
 
@@ -268,7 +277,7 @@ export default function IndexScreen() {
           </View>
 
           <Text style={styles.sectionTitle}>
-            {authMode === "signup" ? "Join twinn" : "Log in"}
+            {authMode === "signup" ? "Join ShopOn" : "Log in"}
           </Text>
           <Text style={styles.caption}>
             {authMode === "signup"
@@ -408,7 +417,17 @@ export default function IndexScreen() {
             />
           </View>
           <View style={styles.field}>
-            <Text style={styles.label}>Password</Text>
+            <View style={styles.passwordLabelRow}>
+              <Text style={styles.label}>Password</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                onPress={() => setShowPassword((value) => !value)}
+                style={({ pressed }) => [styles.showPassword, pressed && styles.pressed]}
+              >
+                <Text style={styles.showPasswordText}>{showPassword ? "Hide" : "Show"}</Text>
+              </Pressable>
+            </View>
             <TextInput
               accessibilityLabel="Password"
               value={password}
@@ -420,11 +439,29 @@ export default function IndexScreen() {
               autoComplete={authMode === "signup" ? "new-password" : "password"}
               returnKeyType="go"
               onSubmitEditing={submitEmailForm}
-              secureTextEntry
+              secureTextEntry={!showPassword}
               editable={!busy}
               style={styles.input}
             />
           </View>
+
+          {authMode === "login" ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Forgot password"
+                onPress={() =>
+                  setForgotNote(
+                    "Password reset is not switched on in this prototype yet. Use a demo account below, or sign up with a new email.",
+                  )
+                }
+                style={({ pressed }) => [styles.forgotButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.forgotText}>Forgot password?</Text>
+              </Pressable>
+              {forgotNote ? <Text style={styles.forgotNote}>{forgotNote}</Text> : null}
+            </>
+          ) : null}
 
           {authMode === "signup" ? (
             <View style={styles.field}>
@@ -568,22 +605,22 @@ export default function IndexScreen() {
             <Text style={styles.secondaryText}>Watch demo show</Text>
           </Pressable>
         </Link>
-        <Text style={styles.footer}>One twin. Every platform. Always selling.</Text>
+        <Text style={styles.footer}>Watch on ShopOn — Every Win Matters.</Text>
       </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1, backgroundColor: colors.background },
+  scroll: { flex: 1, backgroundColor: colors.backgroundOpening },
   root: {
     flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
     padding: spacing.xxl,
-    backgroundColor: colors.background,
+    backgroundColor: colors.backgroundOpening,
   },
-  shell: { width: "100%", maxWidth: 480, gap: spacing.lg },
+  shell: { width: "100%", maxWidth: 430, gap: spacing.lg },
   hero: { gap: spacing.md },
   brandRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   brandMark: {
@@ -592,11 +629,11 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.yellow,
+    backgroundColor: colors.text,
   },
-  brandMarkText: { color: colors.onYellow, fontSize: 26, fontWeight: "900" },
-  wordmark: { color: colors.text, fontSize: 28, fontWeight: "900", letterSpacing: -0.5 },
-  brandName: { color: colors.muted, fontSize: 13, marginTop: 2 },
+  brandMarkText: { color: colors.brandYellow, fontSize: 16, fontWeight: "700" },
+  wordmark: { color: colors.text, fontSize: 16, fontWeight: "700", letterSpacing: -0.5 },
+  brandName: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
   livePill: {
     marginLeft: "auto",
     backgroundColor: colors.live,
@@ -604,12 +641,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  livePillText: { color: colors.onAccent, fontSize: 11, fontWeight: "900", letterSpacing: 1.5 },
-  heading: { ...typography.heading, fontSize: 34, lineHeight: 40 },
-  subheading: { ...typography.subheading },
+  livePillText: { color: colors.onAccent, fontSize: 11, fontWeight: "700", letterSpacing: 1.5 },
+  heading: { ...typography.heading, fontSize: 18, lineHeight: 27 },
+  subheading: { ...typography.subheading, color: colors.textSecondary },
   login: { ...card, padding: spacing.xl, gap: spacing.md },
-  sectionTitle: { ...typography.sectionTitle, fontSize: 24 },
-  caption: { ...typography.caption, fontSize: 13, lineHeight: 19 },
+  sectionTitle: { ...typography.sectionTitle, fontSize: 15 },
+  caption: { ...typography.caption, fontSize: 12, lineHeight: 19 },
   authTabs: {
     flexDirection: "row",
     borderRadius: radii.pill,
@@ -627,7 +664,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
   },
   authTabSelected: { backgroundColor: colors.text },
-  authTabText: { color: colors.text, fontSize: 15, fontWeight: "800" },
+  authTabText: { color: colors.text, fontSize: 12, fontWeight: "700" },
   authTabTextSelected: { color: colors.onAccent },
   socialButtons: { gap: spacing.sm },
   socialButton: {
@@ -647,8 +684,8 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     backgroundColor: colors.yellowSoft,
   },
-  socialMark: { fontSize: 20, fontWeight: "900", minWidth: 24, textAlign: "center" },
-  socialButtonText: { color: colors.text, fontSize: 15, fontWeight: "800" },
+  socialMark: { fontSize: 13, fontWeight: "700", minWidth: 24, textAlign: "center" },
+  socialButtonText: { color: colors.text, fontSize: 12, fontWeight: "700" },
   socialChooser: {
     gap: spacing.sm,
     borderRadius: radii.lg,
@@ -657,7 +694,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.yellowSoft,
     padding: spacing.md,
   },
-  socialChooserTitle: { color: colors.text, fontSize: 14, fontWeight: "900" },
+  socialChooserTitle: { color: colors.text, fontSize: 12, fontWeight: "700" },
   socialChoice: {
     minHeight: 52,
     justifyContent: "center",
@@ -668,12 +705,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
-  socialChoiceTitle: { color: colors.text, fontWeight: "800" },
-  socialChoiceSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  socialChoiceTitle: { color: colors.text, fontWeight: "700" },
+  socialChoiceSub: { color: colors.muted, fontSize: 11, marginTop: 2 },
   busyRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   dividerRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
-  dividerText: { color: colors.muted, fontSize: 12, fontWeight: "700" },
+  dividerText: { color: colors.muted, fontSize: 11, fontWeight: "700" },
   field: { gap: 6 },
   label: { ...typography.label },
   input: { ...input, borderRadius: radii.md },
@@ -693,14 +730,14 @@ const styles = StyleSheet.create({
     borderColor: colors.text,
     backgroundColor: colors.text,
   },
-  roleTitle: { color: colors.text, fontWeight: "800" },
+  roleTitle: { color: colors.text, fontWeight: "700" },
   roleTitleSelected: { color: colors.yellow },
-  roleSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  roleSub: { color: colors.muted, fontSize: 11, marginTop: 2 },
   roleSubSelected: { color: colors.onAccent },
   demoLabel: {
     color: colors.muted,
     fontSize: 11,
-    fontWeight: "900",
+    fontWeight: "700",
     letterSpacing: 1.5,
     textTransform: "uppercase",
     marginTop: spacing.xs,
@@ -718,8 +755,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   quickFillSelected: { borderColor: colors.yellow, backgroundColor: colors.yellowSoft, borderWidth: 2 },
-  quickFillTitle: { color: colors.text, fontWeight: "800" },
-  quickFillSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  quickFillTitle: { color: colors.text, fontWeight: "700" },
+  quickFillSub: { color: colors.muted, fontSize: 11, marginTop: 2 },
   note: { ...typography.caption },
   errorBox: {
     borderWidth: 1,
@@ -739,7 +776,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.text,
   },
-  buttonText: { color: colors.onAccent, fontSize: 16, fontWeight: "900" },
+  buttonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
   pressed: { opacity: 0.75 },
   disabled: { opacity: 0.55 },
   secondary: {
@@ -750,6 +787,12 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     borderRadius: radii.pill,
   },
-  secondaryText: { color: colors.text, fontWeight: "800" },
-  footer: { ...typography.caption, textAlign: "center" },
+  secondaryText: { color: colors.text, fontWeight: "700" },
+  footer: { ...typography.caption, color: colors.textSecondary, textAlign: "center" },
+  passwordLabelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  showPassword: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
+  showPasswordText: { color: colors.text, fontWeight: "700", fontSize: 12 },
+  forgotButton: { minHeight: 44, alignSelf: "flex-end", justifyContent: "center", paddingHorizontal: 8 },
+  forgotText: { color: colors.text, fontWeight: "700", fontSize: 12, textDecorationLine: "underline" },
+  forgotNote: { color: colors.muted, fontSize: 12, lineHeight: 18 },
 });

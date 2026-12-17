@@ -1,13 +1,13 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import {
-  Room,
-  RoomEvent,
-  Track,
-  createLocalTracks,
+import { Room, RoomEvent, Track, createLocalTracks } from "livekit-client";
+import type {
+  LocalTrack,
+  RemoteParticipant,
+  RemoteTrack,
+  RemoteTrackPublication,
 } from "livekit-client";
-import type { LocalTrack, RemoteTrack } from "livekit-client";
 
 import { getApiBaseUrl } from "../api";
 import { colors, radii, spacing } from "../theme";
@@ -16,19 +16,18 @@ type Props = {
   /** Resolved show UUID (never the demo-show slug). */
   showId: string;
   authToken: string;
-  /** True only for the seller who owns this show. */
+  /** True only for the seller who owns this show. Parent must mount
+   * this only once the role is known, keyed by show+role. */
   isHost: boolean;
   /** Product-image preview shown when no camera video is on screen. */
   fallback: ReactNode;
+  /** Stage height for the immersive black live room. Controls are
+   * overlaid on the stage, so the component is exactly this tall —
+   * in feed mode nothing is pushed below the fold. */
+  height?: number;
 };
 
-type HostState =
-  | "off"
-  | "starting"
-  | "preview"
-  | "connecting"
-  | "live"
-  | "error";
+type HostState = "off" | "starting" | "preview" | "connecting" | "live" | "error";
 
 type RoomToken = {
   server_url: string;
@@ -36,19 +35,14 @@ type RoomToken = {
   room: string;
   role: "host" | "viewer";
   can_publish: boolean;
+  can_subscribe?: boolean;
 };
 
-async function fetchRoomToken(
-  showId: string,
-  authToken: string,
-): Promise<RoomToken> {
-  const response = await fetch(
-    `${getApiBaseUrl()}/api/shows/${showId}/token`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${authToken}` },
-    },
-  );
+async function fetchRoomToken(showId: string, authToken: string): Promise<RoomToken> {
+  const response = await fetch(`${getApiBaseUrl()}/api/shows/${showId}/token`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
   const body = (await response.json().catch(() => null)) as
     | (RoomToken & { detail?: string })
     | null;
@@ -61,61 +55,79 @@ async function fetchRoomToken(
   return body;
 }
 
+function errorName(reason: unknown): string {
+  return reason && typeof reason === "object" && "name" in reason
+    ? String((reason as { name: unknown }).name)
+    : "";
+}
+
 function friendlyCameraError(reason: unknown): string {
-  const name =
-    reason && typeof reason === "object" && "name" in reason
-      ? String((reason as { name: unknown }).name)
-      : "";
+  const name = errorName(reason);
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return "Camera/microphone permission was denied. Allow access in the browser address bar, then tap Start camera again.";
+    return "Camera/microphone permission was denied. Click the camera icon in the browser address bar, allow access for this site, then tap Allow camera & go live again.";
   }
   if (name === "NotFoundError" || name === "OverconstrainedError") {
-    return "No camera or microphone was found on this device.";
+    return "No camera was found on this device. Connect a camera, then try again.";
   }
-  if (name === "NotReadableError") {
-    return "The camera is busy in another app or tab. Close it there, then try again.";
+  if (name === "NotReadableError" || name === "AbortError") {
+    return "The camera is busy in another app or tab (Zoom/Meet/Teams/another ShopOn tab). Close it there, then try again.";
   }
   return reason instanceof Error ? reason.message : "Camera could not start.";
+}
+
+/** getUserMedia only exists in a secure context: https or localhost.
+ * A LAN IP (192.168.x.x) page will never get a permission prompt. */
+function cameraUnavailableReason(): string | null {
+  if (typeof window === "undefined") return "Camera is only available in the browser.";
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    return `Camera access needs a secure page. Open ShopOn at http://localhost:8081 on this computer (or the HTTPS link) — a ${window.location.hostname} address cannot ask for camera permission.`;
+  }
+  return null;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
   return Promise.race([
     promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error(message)), ms),
-    ),
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
   ]);
 }
 
 /**
  * Web live camera.
  *
- * Seller (host): Product image / My camera toggle, product image
- * by default. Camera starts only on an explicit tap: local preview first, then
- * "Go live with camera" publishes camera+mic to the show's LiveKit
- * room. If LiveKit is unreachable the preview stays and the status
- * says buyers can't see it yet, with the reason.
+ * Seller (host): ONE tap — "Allow camera & go live" asks permission,
+ * shows the local preview AND publishes camera+mic to the show's
+ * LiveKit room. (Before, preview and publish were two steps and the
+ * publish button sat below the stage, unreachable in feed mode, so
+ * the seller saw herself while buyers saw nothing.) Preview-only is
+ * still available as a secondary choice. Status only says "Live to
+ * buyers" after LiveKit confirms the tracks are published.
  *
- * Buyer (viewer): connects subscribe-only to the same room (no
- * camera/mic request, ever) and renders the seller video when a
- * track arrives; otherwise the product-image fallback shows.
+ * Buyer (viewer): connects subscribe-only (never asks for camera/mic
+ * permission), auto-switches to the seller video when a track
+ * arrives, falls back to the product image with a truthful status
+ * when there is truly no track, and offers tap-to-unmute when the
+ * browser blocks audio autoplay.
  */
-export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
-  const [mode, setMode] = useState<"product" | "camera">(
-    isHost ? "product" : "camera",
-  );
+export function LiveCamera({ showId, authToken, isHost, fallback, height = 520 }: Props) {
+  const [mode, setMode] = useState<"product" | "camera">(isHost ? "product" : "camera");
   const [hostState, setHostState] = useState<HostState>("off");
   const [status, setStatus] = useState("");
   const [micOn, setMicOn] = useState(true);
+  const [micAvailable, setMicAvailable] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  const [cameraCount, setCameraCount] = useState(0);
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
   const [viewerStatus, setViewerStatus] = useState("");
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [viewerRetry, setViewerRetry] = useState(0);
 
   const roomRef = useRef<Room | null>(null);
   const localTracksRef = useRef<LocalTrack[]>([]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const remoteVideoTrackRef = useRef<RemoteTrack | null>(null);
+  const remoteAudioTrackRef = useRef<RemoteTrack | null>(null);
   const mountedRef = useRef(true);
 
   const localVideoTrack = () =>
@@ -143,10 +155,22 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
     }
   }, []);
 
+  const attachRemoteAudio = useCallback(() => {
+    const element = audioRef.current;
+    const track = remoteAudioTrackRef.current;
+    if (!element || !track) return;
+    track.attach(element);
+    void element
+      .play()
+      .then(() => setAudioBlocked(false))
+      .catch(() => setAudioBlocked(true));
+  }, []);
+
   const stopEverything = useCallback(async () => {
     const room = roomRef.current;
     roomRef.current = null;
     if (room) {
+      room.removeAllListeners();
       try {
         await room.disconnect();
       } catch {
@@ -160,10 +184,12 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
     localTracksRef.current = [];
     remoteVideoTrackRef.current?.detach();
     remoteVideoTrackRef.current = null;
+    remoteAudioTrackRef.current?.detach();
+    remoteAudioTrackRef.current = null;
   }, []);
 
-  // Stop camera/mic and leave the room on unmount — never leave a
-  // publishing camera behind when the seller navigates away.
+  // Stop camera/mic and leave the room on unmount (feed page switch,
+  // navigation) — never leave a publishing camera behind.
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -172,10 +198,8 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
     };
   }, [stopEverything]);
 
-  // Re-attach whenever the <video> element (re)mounts in camera mode.
   useEffect(() => {
-    if (!isHost) return;
-    if (mode === "camera" && (hostState === "preview" || hostState === "live" || hostState === "connecting" || hostState === "error")) {
+    if (isHost && mode === "camera" && hostState !== "off" && hostState !== "starting") {
       attachLocalPreview();
     }
   }, [attachLocalPreview, hostState, isHost, mode]);
@@ -184,16 +208,147 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
     if (!isHost && hasRemoteVideo && mode === "camera") attachRemoteVideo();
   }, [attachRemoteVideo, hasRemoteVideo, isHost, mode]);
 
-  const startPreview = async () => {
+  const refreshCameraCount = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      if (mountedRef.current) {
+        setCameraCount(devices.filter((d) => d.kind === "videoinput").length);
+      }
+    } catch {
+      // Device list is a nicety (switch button); ignore failures.
+    }
+  }, []);
+
+  /** Permission + local tracks. Mic problems must not block video:
+   * if audio+video together fails, retry video-only. */
+  const acquireTracks = async (): Promise<LocalTrack[]> => {
+    const unavailable = cameraUnavailableReason();
+    if (unavailable) throw new Error(unavailable);
+    try {
+      const tracks = await createLocalTracks({ audio: true, video: true });
+      setMicAvailable(tracks.some((t) => t.kind === Track.Kind.Audio));
+      return tracks;
+    } catch (reason) {
+      const name = errorName(reason);
+      if (name === "NotAllowedError" || name === "SecurityError") throw reason;
+      const tracks = await createLocalTracks({ audio: false, video: true });
+      setMicAvailable(false);
+      return tracks;
+    }
+  };
+
+  const publishToRoom = async (tracks: LocalTrack[]) => {
+    const roomToken = await fetchRoomToken(showId, authToken);
+    if (!roomToken.can_publish) {
+      throw new Error(
+        "This account is not the host of this show, so it cannot publish camera. Log in as the seller who owns the show.",
+      );
+    }
+    const room = new Room({ adaptiveStream: true, dynacast: true });
+    room.on(RoomEvent.Disconnected, () => {
+      if (!mountedRef.current) return;
+      setHostState((current) => (current === "live" ? "preview" : current));
+      setStatus(
+        "Disconnected from the live room — preview only, buyers can't see you. Tap Go live with camera to reconnect.",
+      );
+    });
+    room.on(RoomEvent.Reconnecting, () => {
+      if (mountedRef.current) setStatus("Connection dropped — reconnecting…");
+    });
+    room.on(RoomEvent.Reconnected, () => {
+      if (!mountedRef.current) return;
+      setHostState("live");
+      setStatus("● Live to buyers — reconnected, camera publishing.");
+    });
+    await withTimeout(
+      room.connect(roomToken.server_url, roomToken.token),
+      12000,
+      `LiveKit server unreachable at ${roomToken.server_url}. Check livekit-server is running (port 7880) and backend LIVEKIT_URL points to it. Your preview stays local until it connects.`,
+    );
+    roomRef.current = room;
+    for (const track of tracks) {
+      await room.localParticipant.publishTrack(track, {
+        source:
+          track.kind === Track.Kind.Video
+            ? Track.Source.Camera
+            : Track.Source.Microphone,
+        simulcast: track.kind === Track.Kind.Video,
+      });
+    }
+    // Truthful status: only claim buyers can see it once LiveKit
+    // confirms a published, unmuted camera track.
+    const published = room.localParticipant.isCameraEnabled;
+    if (!published) {
+      throw new Error(
+        "Connected to LiveKit but the camera track did not publish. Tap Go live with camera to retry.",
+      );
+    }
+  };
+
+  /** One tap: permission -> preview -> publish. */
+  const allowCameraAndGoLive = async () => {
+    if (!showId || !authToken) {
+      setHostState("error");
+      setStatus("Log in as the seller who owns this show before going live.");
+      return;
+    }
+    setMode("camera");
+    try {
+      let tracks = localTracksRef.current;
+      if (tracks.length === 0) {
+        setHostState("starting");
+        setStatus("Asking for camera and microphone permission…");
+        tracks = await acquireTracks();
+        if (!mountedRef.current) {
+          tracks.forEach((track) => track.stop());
+          return;
+        }
+        localTracksRef.current = tracks;
+        setMicOn(true);
+        setCamOn(true);
+        setHostState("preview");
+        setTimeout(attachLocalPreview, 0);
+        void refreshCameraCount();
+      }
+      setHostState("connecting");
+      setStatus("Publishing your camera to buyers…");
+      await publishToRoom(tracks);
+      if (!mountedRef.current) {
+        await stopEverything();
+        return;
+      }
+      setHostState("live");
+      setStatus(
+        micAvailable
+          ? "● Live to buyers — camera and microphone are publishing."
+          : "● Live to buyers — camera publishing (no microphone found).",
+      );
+      attachLocalPreview();
+    } catch (reason) {
+      const room = roomRef.current;
+      roomRef.current = null;
+      if (room) void room.disconnect().catch(() => undefined);
+      const hasPreview = localTracksRef.current.length > 0;
+      setHostState(hasPreview ? "preview" : "error");
+      setStatus(
+        hasPreview
+          ? `Preview only — buyers can't see you yet. ${reason instanceof Error ? reason.message : "Live connection failed."}`
+          : friendlyCameraError(reason),
+      );
+      attachLocalPreview();
+    }
+  };
+
+  const startPreviewOnly = async () => {
     setMode("camera");
     if (localTracksRef.current.length > 0) {
       attachLocalPreview();
       return;
     }
     setHostState("starting");
-    setStatus("Asking for camera and microphone…");
+    setStatus("Asking for camera and microphone permission…");
     try {
-      const tracks = await createLocalTracks({ audio: true, video: true });
+      const tracks = await acquireTracks();
       if (!mountedRef.current) {
         tracks.forEach((track) => track.stop());
         return;
@@ -202,69 +357,12 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
       setMicOn(true);
       setCamOn(true);
       setHostState("preview");
-      setStatus(
-        "Preview only — buyers can't see you yet. Tap Go live with camera to publish.",
-      );
-      // Element may mount after this state change; effect re-attaches.
+      setStatus("Preview only — buyers can't see you yet. Tap Go live with camera to publish.");
       setTimeout(attachLocalPreview, 0);
+      void refreshCameraCount();
     } catch (reason) {
       setHostState("error");
       setStatus(friendlyCameraError(reason));
-    }
-  };
-
-  const goLiveWithCamera = async () => {
-    if (!showId || !authToken) {
-      setHostState("error");
-      setStatus("Log in as the seller and open the show before going live.");
-      return;
-    }
-    setHostState("connecting");
-    setStatus("Connecting to the live room…");
-    try {
-      const roomToken = await fetchRoomToken(showId, authToken);
-      if (!roomToken.can_publish) {
-        throw new Error(
-          "This account is not the host of this show, so it cannot publish camera.",
-        );
-      }
-      const room = new Room({ adaptiveStream: true, dynacast: true });
-      room.on(RoomEvent.Disconnected, () => {
-        if (!mountedRef.current) return;
-        setHostState((current) =>
-          current === "live" ? "preview" : current,
-        );
-        setStatus(
-          "Disconnected from the live room — preview only, buyers can't see you. Tap Go live with camera to reconnect.",
-        );
-      });
-      await withTimeout(
-        room.connect(roomToken.server_url, roomToken.token),
-        12000,
-        `LiveKit server unreachable at ${roomToken.server_url}. Is livekit-server running on port 7880? Your preview stays local until it connects.`,
-      );
-      roomRef.current = room;
-      for (const track of localTracksRef.current) {
-        await room.localParticipant.publishTrack(track);
-      }
-      if (!mountedRef.current) {
-        await stopEverything();
-        return;
-      }
-      setHostState("live");
-      setStatus("● Live to buyers — your camera and microphone are publishing.");
-      attachLocalPreview();
-    } catch (reason) {
-      const room = roomRef.current;
-      roomRef.current = null;
-      if (room) void room.disconnect().catch(() => undefined);
-      setHostState(localTracksRef.current.length > 0 ? "preview" : "error");
-      setStatus(
-        `Buyers can't see your camera yet. ${
-          reason instanceof Error ? reason.message : "Live connection failed."
-        }`,
-      );
-      attachLocalPreview();
     }
   };
 
@@ -282,51 +380,134 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
     if (camOn) await track.mute();
     else await track.unmute();
     setCamOn(!camOn);
+    if (hostState === "live") {
+      setStatus(
+        camOn
+          ? "Camera paused — buyers see the product. Tap Camera on to resume."
+          : "● Live to buyers — camera publishing.",
+      );
+    }
     if (!camOn) setTimeout(attachLocalPreview, 0);
+  };
+
+  const switchCamera = async () => {
+    try {
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (d) => d.kind === "videoinput",
+      );
+      if (devices.length < 2) return;
+      const currentId = localVideoTrack()?.mediaStreamTrack.getSettings().deviceId;
+      const next = devices.find((d) => d.deviceId !== currentId) ?? devices[0];
+      const room = roomRef.current;
+      if (room && hostState === "live") {
+        await room.switchActiveDevice("videoinput", next.deviceId);
+      } else {
+        const track = localVideoTrack();
+        if (track && "restartTrack" in track) {
+          await (track as { restartTrack: (o: object) => Promise<void> }).restartTrack({
+            deviceId: { exact: next.deviceId },
+          });
+        }
+      }
+      attachLocalPreview();
+    } catch (reason) {
+      setStatus(`Could not switch camera. ${friendlyCameraError(reason)}`);
+    }
   };
 
   const stopCamera = async () => {
     await stopEverything();
     setHostState("off");
     setMode("product");
-    setStatus("Camera off — showing the product image.");
+    setStatus("Camera off — buyers see the product image.");
   };
 
-  // Buyer viewer connection: subscribe-only, no device request.
+  // Buyer viewer connection: subscribe-only, no device request, ever.
   useEffect(() => {
-    if (isHost || !showId || !authToken) return;
+    if (isHost) return;
+    if (!showId || !authToken) {
+      setViewerStatus("Log in to watch the seller camera. Bidding needs login too.");
+      return;
+    }
     let cancelled = false;
     const room = new Room({ adaptiveStream: true });
     roomRef.current = room;
 
-    const onSubscribed = (track: RemoteTrack) => {
+    const showRemoteVideo = (track: RemoteTrack) => {
+      remoteVideoTrackRef.current = track;
+      setHasRemoteVideo(true);
+      setMode("camera"); // auto-switch from product image to seller
+      setViewerStatus("Seller camera is live.");
+      setTimeout(attachRemoteVideo, 0);
+    };
+    const hideRemoteVideo = (message: string) => {
+      remoteVideoTrackRef.current?.detach();
+      remoteVideoTrackRef.current = null;
+      if (!cancelled) {
+        setHasRemoteVideo(false);
+        setViewerStatus(message);
+      }
+    };
+
+    const onSubscribed = (
+      track: RemoteTrack,
+      _publication: RemoteTrackPublication,
+      _participant: RemoteParticipant,
+    ) => {
       if (cancelled) return;
       if (track.kind === Track.Kind.Video) {
-        remoteVideoTrackRef.current = track;
-        setHasRemoteVideo(true);
-        setViewerStatus("Seller camera is live.");
-        setTimeout(attachRemoteVideo, 0);
-      } else if (track.kind === Track.Kind.Audio && audioRef.current) {
-        track.attach(audioRef.current);
-        void audioRef.current.play().catch(() => undefined);
+        if (!track.isMuted) showRemoteVideo(track);
+        else setViewerStatus("Seller camera is paused — showing the product.");
+      } else if (track.kind === Track.Kind.Audio) {
+        remoteAudioTrackRef.current = track;
+        setTimeout(attachRemoteAudio, 0);
       }
     };
     const onUnsubscribed = (track: RemoteTrack) => {
       track.detach();
       if (track === remoteVideoTrackRef.current) {
-        remoteVideoTrackRef.current = null;
-        if (!cancelled) {
-          setHasRemoteVideo(false);
-          setViewerStatus("Seller camera stopped — showing the product.");
-        }
+        hideRemoteVideo("Seller camera stopped — showing the product.");
+      }
+      if (track === remoteAudioTrackRef.current) {
+        remoteAudioTrackRef.current = null;
+        setAudioBlocked(false);
       }
     };
     room.on(RoomEvent.TrackSubscribed, onSubscribed);
     room.on(RoomEvent.TrackUnsubscribed, onUnsubscribed);
+    room.on(RoomEvent.TrackMuted, (publication, participant) => {
+      if (cancelled || participant.isLocal) return;
+      if (
+        publication.kind === Track.Kind.Video &&
+        publication.track === remoteVideoTrackRef.current
+      ) {
+        hideRemoteVideo("Seller camera is paused — showing the product.");
+      }
+    });
+    room.on(RoomEvent.TrackUnmuted, (publication, participant) => {
+      if (cancelled || participant.isLocal) return;
+      if (publication.kind === Track.Kind.Video && publication.track) {
+        showRemoteVideo(publication.track as RemoteTrack);
+      }
+    });
+    room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+      if (cancelled) return;
+      const wasVideoOwner = [...participant.trackPublications.values()].some(
+        (p) => p.track === remoteVideoTrackRef.current,
+      );
+      if (wasVideoOwner || remoteVideoTrackRef.current) {
+        hideRemoteVideo("Seller left the live room — showing the product.");
+      }
+    });
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (!cancelled) setAudioBlocked(!room.canPlaybackAudio && Boolean(remoteAudioTrackRef.current));
+    });
+    room.on(RoomEvent.Reconnecting, () => {
+      if (!cancelled) setViewerStatus("Seller video connection dropped — reconnecting…");
+    });
     room.on(RoomEvent.Disconnected, () => {
       if (!cancelled) {
-        setHasRemoteVideo(false);
-        setViewerStatus("Live video disconnected — showing the product.");
+        hideRemoteVideo("Live video disconnected — showing the product. Tap Reconnect video.");
       }
     });
 
@@ -344,19 +525,28 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
         room.remoteParticipants.forEach((participant) => {
           participant.trackPublications.forEach((publication) => {
             if (publication.track && publication.isSubscribed) {
-              onSubscribed(publication.track as RemoteTrack);
+              onSubscribed(
+                publication.track as RemoteTrack,
+                publication as RemoteTrackPublication,
+                participant,
+              );
             }
           });
         });
         if (!remoteVideoTrackRef.current) {
           setViewerStatus(
-            "Seller camera isn't on yet — showing the product. It will appear here when the seller goes live with camera.",
+            "Seller camera isn't live yet — showing the product. It appears here automatically when the seller taps Allow camera & go live.",
           );
         }
-      } catch {
+        if (!room.canPlaybackAudio && remoteAudioTrackRef.current) {
+          setAudioBlocked(true);
+        }
+      } catch (reason) {
         if (!cancelled) {
           setViewerStatus(
-            "Seller video unavailable (LiveKit unreachable) — showing the product. Bidding still works.",
+            `Seller video unavailable — showing the product. Bidding still works. ${
+              reason instanceof Error ? reason.message : ""
+            } Tap Reconnect video after checking LiveKit is running.`,
           );
         }
       }
@@ -368,14 +558,25 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
       void room.disconnect().catch(() => undefined);
       if (roomRef.current === room) roomRef.current = null;
       remoteVideoTrackRef.current = null;
+      remoteAudioTrackRef.current = null;
       setHasRemoteVideo(false);
+      setAudioBlocked(false);
     };
-  }, [attachRemoteVideo, authToken, isHost, showId]);
+  }, [attachRemoteAudio, attachRemoteVideo, authToken, isHost, showId, viewerRetry]);
+
+  const unmuteAudio = async () => {
+    try {
+      await roomRef.current?.startAudio();
+    } catch {
+      // Fall through to direct element play below.
+    }
+    attachRemoteAudio();
+  };
 
   const showHostVideo =
     isHost && mode === "camera" && hostState !== "off" && hostState !== "starting";
-  const showVideo =
-    mode === "camera" && (isHost ? showHostVideo : hasRemoteVideo);
+  const showVideo = mode === "camera" && (isHost ? showHostVideo : hasRemoteVideo);
+  const busy = hostState === "starting" || hostState === "connecting";
 
   const videoElement = createElement("video", {
     ref: videoRef,
@@ -383,10 +584,11 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
     muted: true,
     playsInline: true,
     style: {
+      position: "absolute",
+      inset: 0,
       width: "100%",
-      height: 260,
+      height: "100%",
       objectFit: "cover",
-      borderRadius: 16,
       backgroundColor: "#111111",
       display: showVideo ? "block" : "none",
       transform: isHost ? "scaleX(-1)" : undefined,
@@ -399,13 +601,13 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
   });
 
   return (
-    <View style={styles.wrap}>
-      {showVideo ? null : fallback}
+    <View style={[styles.wrap, { height }]}>
+      {showVideo ? null : <View style={styles.fallbackFill}>{fallback}</View>}
       {videoElement}
-      {!isHost && mode === "camera" ? audioElement : null}
+      {!isHost ? audioElement : null}
 
       {isHost ? (
-        <>
+        <View style={styles.overlayPanel}>
           <View style={styles.toggleRow} accessibilityRole="tablist">
             {(
               [
@@ -422,7 +624,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setMode(key);
-                    if (key === "camera") void startPreview();
+                    if (key === "camera" && hostState === "off") void startPreviewOnly();
                   }}
                   style={({ pressed }) => [
                     styles.toggle,
@@ -430,12 +632,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      selected && styles.toggleTextSelected,
-                    ]}
-                  >
+                  <Text style={[styles.toggleText, selected && styles.toggleTextSelected]}>
                     {label}
                   </Text>
                 </Pressable>
@@ -447,75 +644,89 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
             accessibilityRole="alert"
             style={[
               styles.status,
-              hostState === "live" && styles.statusLive,
+              hostState === "live" && camOn && styles.statusLive,
               hostState === "error" && styles.statusError,
             ]}
           >
             {hostState === "off"
-              ? "Camera off. Tap My camera for a preview — nothing is shared until you go live."
+              ? "Buyers see the product image. One tap below asks camera permission and publishes to buyers."
               : status}
           </Text>
 
           <View style={styles.controls}>
+            {hostState !== "live" && !busy ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Allow camera and go live to buyers"
+                onPress={() => void allowCameraAndGoLive()}
+                style={({ pressed }) => [styles.liveButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.liveButtonText}>
+                  {hostState === "preview"
+                    ? "● Go live with camera"
+                    : "● Allow camera & go live"}
+                </Text>
+              </Pressable>
+            ) : null}
+            {busy ? (
+              <Text style={styles.status}>
+                {hostState === "starting" ? "Waiting for permission…" : "Publishing…"}
+              </Text>
+            ) : null}
             {hostState === "off" || hostState === "error" ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Start camera preview"
-                onPress={() => void startPreview()}
-                style={({ pressed }) => [styles.yellowButton, pressed && styles.pressed]}
+                accessibilityLabel="Preview camera only, do not publish"
+                onPress={() => void startPreviewOnly()}
+                style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
               >
-                <Text style={styles.yellowButtonText}>Start camera</Text>
+                <Text style={styles.controlText}>Preview only</Text>
               </Pressable>
-            ) : null}
-            {hostState === "preview" ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Go live with camera"
-                onPress={() => void goLiveWithCamera()}
-                style={({ pressed }) => [styles.liveButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.liveButtonText}>● Go live with camera</Text>
-              </Pressable>
-            ) : null}
-            {hostState === "connecting" || hostState === "starting" ? (
-              <Text style={styles.status}>
-                {hostState === "starting" ? "Starting camera…" : "Connecting…"}
-              </Text>
             ) : null}
             {hostState === "preview" || hostState === "live" ? (
               <>
+                {micAvailable ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={micOn ? "Mute microphone" : "Unmute microphone"}
+                    onPress={() => void toggleMic()}
+                    style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.controlText}>{micOn ? "Mute mic" : "Unmute mic"}</Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={micOn ? "Mute microphone" : "Unmute microphone"}
-                  onPress={() => void toggleMic()}
-                  style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
-                >
-                  <Text style={styles.controlText}>{micOn ? "Mute mic" : "Unmute mic"}</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={camOn ? "Turn camera off" : "Turn camera on"}
+                  accessibilityLabel={camOn ? "Pause camera" : "Resume camera"}
                   onPress={() => void toggleCam()}
                   style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
                 >
-                  <Text style={styles.controlText}>
-                    {camOn ? "Camera off" : "Camera on"}
-                  </Text>
+                  <Text style={styles.controlText}>{camOn ? "Camera off" : "Camera on"}</Text>
                 </Pressable>
+                {cameraCount > 1 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Switch camera"
+                    onPress={() => void switchCamera()}
+                    style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.controlText}>Switch camera</Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Stop camera and disconnect"
                   onPress={() => void stopCamera()}
-                  style={({ pressed }) => [styles.stopButton, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
                 >
-                  <Text style={styles.stopText}>Stop</Text>
+                  <Text style={styles.controlText}>Stop</Text>
                 </Pressable>
               </>
             ) : null}
           </View>
-        </>
+        </View>
       ) : (
-        <>
+        <View style={styles.overlayPanel}>
           <View style={styles.toggleRow} accessibilityRole="tablist">
             {(
               [
@@ -537,12 +748,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      selected && styles.toggleTextSelected,
-                    ]}
-                  >
+                  <Text style={[styles.toggleText, selected && styles.toggleTextSelected]}>
                     {label}
                   </Text>
                 </Pressable>
@@ -550,83 +756,103 @@ export function LiveCamera({ showId, authToken, isHost, fallback }: Props) {
             })}
           </View>
           {viewerStatus ? (
-            <Text style={styles.status}>
+            <Text style={[styles.status, hasRemoteVideo && styles.statusLive]}>
               {mode === "product" && hasRemoteVideo
                 ? "Seller camera is live — tap Seller camera to watch."
                 : viewerStatus}
             </Text>
           ) : null}
-        </>
+          <View style={styles.controls}>
+            {audioBlocked ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Unmute seller audio"
+                onPress={() => void unmuteAudio()}
+                style={({ pressed }) => [styles.liveButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.liveButtonText}>🔊 Tap to unmute</Text>
+              </Pressable>
+            ) : null}
+            {!hasRemoteVideo ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Reconnect seller video"
+                onPress={() => setViewerRetry((value) => value + 1)}
+                style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.controlText}>Reconnect video</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: spacing.sm },
+  wrap: {
+    position: "relative",
+    width: "100%",
+    overflow: "hidden",
+    backgroundColor: colors.liveBackground,
+  },
+  fallbackFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  overlayPanel: {
+    position: "absolute",
+    top: 148,
+    left: spacing.md,
+    right: 76,
+    maxWidth: 300,
+    zIndex: 30,
+    gap: 6,
+    backgroundColor: "rgba(8,8,10,.72)",
+    borderWidth: 1,
+    borderColor: colors.liveBorder,
+    borderRadius: radii.md,
+    padding: 8,
+  },
   toggleRow: {
     flexDirection: "row",
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: colors.liveSurface,
     borderRadius: radii.pill,
-    padding: 4,
-    gap: 4,
+    padding: 3,
+    gap: 3,
   },
   toggle: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 36,
     borderRadius: radii.pill,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 6,
   },
-  toggleSelected: { backgroundColor: colors.text },
-  toggleText: { color: colors.muted, fontWeight: "800" },
-  toggleTextSelected: { color: colors.onAccent, fontWeight: "900" },
-  status: { color: colors.muted, fontSize: 13, fontWeight: "700", lineHeight: 18 },
-  statusLive: { color: colors.live, fontWeight: "900" },
-  statusError: { color: colors.danger },
-  controls: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.sm,
-    alignItems: "center",
-  },
-  yellowButton: {
-    minHeight: 48,
-    borderRadius: radii.pill,
-    backgroundColor: colors.yellow,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.lg,
-  },
-  yellowButtonText: { color: colors.onYellow, fontWeight: "900" },
+  toggleSelected: { backgroundColor: colors.yellow },
+  toggleText: { color: colors.liveMuted, fontWeight: "700", fontSize: 11 },
+  toggleTextSelected: { color: colors.onYellow, fontWeight: "700", fontSize: 11 },
+  status: { color: colors.liveText, fontSize: 11, fontWeight: "700", lineHeight: 15 },
+  statusLive: { color: "#4ade80", fontWeight: "700" },
+  statusError: { color: "#fca5a5" },
+  controls: { flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" },
   liveButton: {
-    minHeight: 48,
+    minHeight: 44,
     borderRadius: radii.pill,
     backgroundColor: colors.live,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md,
   },
-  liveButtonText: { color: colors.onAccent, fontWeight: "900" },
+  liveButtonText: { color: colors.onAccent, fontWeight: "700", fontSize: 12 },
   controlButton: {
     minHeight: 44,
     borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
+    borderColor: colors.liveBorder,
+    backgroundColor: colors.liveSurface,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing.md,
   },
-  controlText: { color: colors.text, fontWeight: "800", fontSize: 13 },
-  stopButton: {
-    minHeight: 44,
-    borderRadius: radii.pill,
-    backgroundColor: colors.text,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.md,
-  },
-  stopText: { color: colors.onAccent, fontWeight: "900", fontSize: 13 },
+  controlText: { color: colors.liveText, fontWeight: "700", fontSize: 11 },
   pressed: { opacity: 0.75 },
 });

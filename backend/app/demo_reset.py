@@ -34,6 +34,7 @@ from app.models import (
     OrderItem,
     PaymentCapture,
     PaymentMethod,
+    SellerFollow,
     SellerProfile,
     Show,
     ShowStatus,
@@ -45,6 +46,11 @@ logger = logging.getLogger(__name__)
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 DEMO_SELLER_EMAIL = "seller@twinn.live"
 DEMO_BUYER_EMAIL = "buyer@twinn.live"
+DEMO_ADMIN_EMAIL = "admin@twinn.live"
+# Seeded demo profile pictures (stock portraits; replace in Account).
+DEMO_SELLER_AVATAR = "https://i.pravatar.cc/200?img=12"
+DEMO_BUYER_AVATAR = "https://i.pravatar.cc/200?img=32"
+DEMO_ADMIN_AVATAR = "https://i.pravatar.cc/200?img=5"
 DEMO_SHOW_TITLE = "Friday Collectibles Drop"
 
 # Ten demo items so a full multi-item show can be walked through:
@@ -182,13 +188,30 @@ async def _get_or_create_user(
 
 
 async def _ensure_demo_accounts(session: AsyncSession) -> tuple[User, User]:
-    """Demo seller (approved profile) + demo buyer (demo payment)."""
+    """Demo seller (approved) + demo buyer (payment) + demo admin.
+
+    The demo admin (admin@twinn.live, same demo password) is
+    prototype-only: change/remove it before any public deployment.
+    Seeded avatars are only set when empty, so a picture the user
+    uploaded in Account survives a demo reset.
+    """
     seller = await _get_or_create_user(
         session, DEMO_SELLER_EMAIL, "Twinn Demo Seller"
     )
     buyer = await _get_or_create_user(
         session, DEMO_BUYER_EMAIL, "Twinn Demo Buyer"
     )
+    admin = await _get_or_create_user(
+        session, DEMO_ADMIN_EMAIL, "ShopOn Admin"
+    )
+    admin.is_admin = True
+    for user, avatar in (
+        (seller, DEMO_SELLER_AVATAR),
+        (buyer, DEMO_BUYER_AVATAR),
+        (admin, DEMO_ADMIN_AVATAR),
+    ):
+        if not user.avatar_url:
+            user.avatar_url = avatar
 
     seller_profile = await session.get(SellerProfile, seller.id)
     if seller_profile is None:
@@ -202,6 +225,12 @@ async def _ensure_demo_accounts(session: AsyncSession) -> tuple[User, User]:
         await session.flush()
     else:
         seller_profile.kyc_status = KycStatus.APPROVED
+
+    # Demo buyer follows demo seller so go-live notifications have a
+    # follower out of the box (email on by default).
+    if await session.get(SellerFollow, (buyer.id, seller.id)) is None:
+        session.add(SellerFollow(follower_id=buyer.id, seller_id=seller.id))
+        await session.flush()
 
     payment_method = await session.scalar(
         select(PaymentMethod).where(
@@ -368,6 +397,7 @@ async def reset_demo_database(session: AsyncSession) -> dict:
     show.description = "Category: Collectibles"
     show.starts_at = None
     show.ended_at = None
+    show.live_notified_at = None
     await session.flush()
 
     return {

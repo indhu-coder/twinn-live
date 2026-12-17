@@ -63,7 +63,14 @@ export function CategoriesScreen() {
   );
 
   const summaries = useMemo(
-    () => categorySummaries(shows, demoShow?.items ?? []),
+    () =>
+      categorySummaries(shows, demoShow?.items ?? []).filter(
+        // "For You"/"Trending" are home-feed views, not categories:
+        // as tiles they duplicated each other and showed a tappable
+        // "0 products" tile even while loading/errored/empty.
+        (summary) =>
+          summary.category !== "For You" && summary.category !== "Trending",
+      ),
     [shows, demoShow],
   );
 
@@ -82,7 +89,7 @@ export function CategoriesScreen() {
           Pick a category to see its products with images and prices.
         </Text>
 
-        {loading && summaries.length <= 1 ? (
+        {loading && summaries.length === 0 ? (
           <View style={styles.stateBox}>
             <ActivityIndicator color={colors.text} />
             <Text style={styles.stateText}>Loading categories…</Text>
@@ -111,7 +118,7 @@ export function CategoriesScreen() {
           </View>
         ) : null}
 
-        {!loading && !error && summaries.length <= 1 ? (
+        {!loading && !error && summaries.length === 0 ? (
           <View style={styles.stateBox}>
             <Text style={styles.stateTitle}>No product categories yet</Text>
             <Text style={styles.stateText}>
@@ -145,7 +152,14 @@ export function CategoriesScreen() {
                 title={summary.coverItem?.title ?? summary.category}
                 height={110}
               />
-              <Text style={styles.tileTitle}>{summary.category}</Text>
+              <View style={styles.tileTitleRow}>
+                <Text style={styles.tileTitle}>{summary.category}</Text>
+                {summary.liveCount > 0 ? (
+                  <View style={styles.livePill}>
+                    <Text style={styles.livePillText}>● {summary.liveCount} LIVE</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text style={styles.tileMeta}>
                 {summary.productCount}{" "}
                 {summary.productCount === 1 ? "product" : "products"}
@@ -175,7 +189,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     width: "100%",
-    maxWidth: 760,
+    maxWidth: 430,
     alignSelf: "center",
     padding: spacing.xl,
     gap: spacing.md,
@@ -196,9 +210,9 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     gap: 4,
   },
-  tileTitle: { color: colors.text, fontSize: 16, fontWeight: "900" },
-  tileMeta: { color: colors.muted, fontSize: 12, fontWeight: "700" },
-  tileCover: { color: colors.textSecondary, fontSize: 12 },
+  tileTitle: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  tileMeta: { color: colors.muted, fontSize: 11, fontWeight: "700" },
+  tileCover: { color: colors.textSecondary, fontSize: 11 },
   stateBox: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xl },
   stateTitle: { ...typography.sectionTitle },
   stateText: { color: colors.muted, lineHeight: 20, textAlign: "center" },
@@ -211,6 +225,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
   },
-  blackButtonText: { color: colors.onAccent, fontSize: 16, fontWeight: "900" },
+  blackButtonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
   pressed: { opacity: 0.75 },
+  tileTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  livePill: { backgroundColor: colors.live, borderRadius: radii.pill, paddingHorizontal: 8, paddingVertical: 3 },
+  livePillText: { color: colors.onAccent, fontSize: 10, fontWeight: "700" },
 });

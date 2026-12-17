@@ -60,7 +60,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     width: "100%",
-    maxWidth: 760,
+    maxWidth: 430,
     alignSelf: "center",
     justifyContent: "center",
     padding: spacing.xl,
@@ -76,7 +76,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  blackButtonText: { color: colors.onAccent, fontSize: 16, fontWeight: "900" },
+  blackButtonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
   yellowButton: {
     minHeight: 52,
     borderRadius: radii.pill,
@@ -84,6 +84,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  yellowButtonText: { color: colors.onYellow, fontSize: 16, fontWeight: "900" },
+  yellowButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "700" },
   pressed: { opacity: 0.75 },
 });

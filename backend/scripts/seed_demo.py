@@ -15,6 +15,7 @@ from redis.asyncio import Redis as AsyncRedis
 from app.auth import DEMO_PASSWORD
 from app.db import AsyncSessionLocal, engine
 from app.demo_reset import (
+    DEMO_ADMIN_EMAIL,
     DEMO_BUYER_EMAIL,
     DEMO_ITEM_SPECS,
     DEMO_SELLER_EMAIL,
@@ -61,6 +62,7 @@ async def seed_demo() -> dict:
     print(f"redis_cleared: {summary['redis_cleared']}")
     print(f"seller_email: {SELLER_EMAIL}")
     print(f"buyer_email: {BUYER_EMAIL}")
+    print(f"admin_email: {DEMO_ADMIN_EMAIL}")
     print(f"demo_password: {DEMO_PASSWORD}")
     return summary
 
