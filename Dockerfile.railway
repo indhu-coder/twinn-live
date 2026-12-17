@@ -20,7 +20,7 @@ COPY backend/scripts ./scripts
 
 RUN pip install --upgrade pip && pip install .
 
-# Railway injects PORT at runtime; the shell form expands it when the
-# container starts (not at build time). Default 8000 locally.
+# Entrypoint optionally migrates/seeds (AUTO_MIGRATE/AUTO_SEED_DEMO),
+# then execs uvicorn on Railway's injected PORT (default 8000).
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["python", "-m", "scripts.entrypoint"]

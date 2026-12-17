@@ -24,6 +24,15 @@ def _env_flag(name: str) -> bool:
 # the Celery path exactly as before.
 FREE_SINGLE_SERVICE = _env_flag("FREE_SINGLE_SERVICE")
 
+# Hosted bootstrap (see app.bootstrap / scripts.entrypoint): when
+# true, the container runs alembic upgrade head and/or refreshes the
+# demo show before serving, so hosted setup does not depend on a
+# developer machine reaching the hosted database. Off by default.
+# AUTO_SEED_DEMO resets the demo on every start — turn it off after
+# the first successful hosted seed.
+AUTO_MIGRATE = _env_flag("AUTO_MIGRATE")
+AUTO_SEED_DEMO = _env_flag("AUTO_SEED_DEMO")
+
 
 def normalize_database_url(url: str) -> tuple[str, dict]:
     """Return (async SQLAlchemy URL, connect_args) for a dashboard URL.

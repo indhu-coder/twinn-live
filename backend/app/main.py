@@ -4,6 +4,7 @@ import os
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from redis.asyncio import ConnectionPool, Redis
@@ -90,5 +91,22 @@ app.mount(
 
 
 @app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok", "free_single_service": str(FREE_SINGLE_SERVICE).lower()}
+async def health():
+    # Bootstrap (AUTO_MIGRATE/AUTO_SEED_DEMO) runs in the entrypoint
+    # before uvicorn; its state file lets health report a failed
+    # migration/seed as 503 instead of ok-while-data-routes-500.
+    from app.bootstrap import read_state
+
+    bootstrap = read_state()
+    failed = bootstrap["migrate"] == "error" or bootstrap["seed"] == "error"
+    body = {
+        "status": "error" if failed else "ok",
+        "free_single_service": str(FREE_SINGLE_SERVICE).lower(),
+        "auto_migrate": str(bootstrap["auto_migrate"]).lower(),
+        "auto_seed_demo": str(bootstrap["auto_seed_demo"]).lower(),
+        "migrate": bootstrap["migrate"],
+        "seed": bootstrap["seed"],
+    }
+    if bootstrap.get("error"):
+        body["bootstrap_error"] = bootstrap["error"]
+    return JSONResponse(body, status_code=503 if failed else 200)
