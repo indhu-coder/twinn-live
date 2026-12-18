@@ -101,6 +101,10 @@ function RoomVideoView({ fallback, isHost, setupMode }: { fallback?: ReactNode; 
         <Text style={styles.fallbackText}>
           Tap Allow camera & go live — buyers see you only after that.
         </Text>
+      ) : !isHost ? (
+        <Text style={styles.fallbackText}>
+          Seller camera isn't live yet — showing the product. It appears automatically when the seller goes live with camera.
+        </Text>
       ) : null}
     </View>
   );
@@ -148,7 +152,7 @@ function HostStreamControls({
           ? "● Live to buyers — camera publishing"
           : publishEnabled
             ? "Asking camera permission / publishing…"
-            : "Preview off — buyers see the product image"}
+            : "Camera off — buyers see the product image"}
         {isMicrophoneEnabled ? " · Mic on" : " · Mic muted"}
       </Text>
       {!publishEnabled ? (
@@ -161,6 +165,7 @@ function HostStreamControls({
           <Text style={styles.streamButtonText}>● Allow camera & go live</Text>
         </Pressable>
       ) : null}
+      {publishEnabled ? (<>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"}
@@ -183,6 +188,7 @@ function HostStreamControls({
           {isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
         </Text>
       </Pressable>
+      </>) : null}
     </View>
   );
 }

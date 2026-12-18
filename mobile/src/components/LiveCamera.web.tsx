@@ -345,33 +345,6 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     }
   };
 
-  const startPreviewOnly = async () => {
-    setMode("camera");
-    if (localTracksRef.current.length > 0) {
-      attachLocalPreview();
-      return;
-    }
-    setHostState("starting");
-    setStatus("Asking for camera and microphone permission…");
-    try {
-      const tracks = await acquireTracks();
-      if (!mountedRef.current) {
-        tracks.forEach((track) => track.stop());
-        return;
-      }
-      localTracksRef.current = tracks;
-      setMicOn(true);
-      setCamOn(true);
-      setHostState("preview");
-      setStatus("Preview only — buyers can't see you yet. Tap Go live with camera to publish.");
-      setTimeout(attachLocalPreview, 0);
-      void refreshCameraCount();
-    } catch (reason) {
-      setHostState("error");
-      setStatus(friendlyCameraError(reason));
-    }
-  };
-
   const toggleMic = async () => {
     const track = localAudioTrack();
     if (!track) return;
@@ -616,14 +589,14 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         /* During live: compact icon controls only — no toggle panel
            over the stage. Small start pill if camera never started. */
         <View style={styles.compactControls}>
-          {hostState === "off" || hostState === "error" ? (
+          {hostState === "off" || hostState === "error" || hostState === "preview" ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Allow camera and go live to buyers"
               onPress={() => void allowCameraAndGoLive()}
               style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}
             >
-              <Text style={styles.compactStartText}>📷 Go live</Text>
+              <Text style={styles.compactStartText}>{hostState === "preview" ? "📷 Preview only — tap to go live to buyers" : "📷 Go live to buyers"}</Text>
             </Pressable>
           ) : (
             <>
@@ -671,7 +644,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setMode(key);
-                    if (key === "camera" && hostState === "off") void startPreviewOnly();
+                    if (key === "camera" && hostState !== "live" && !busy) void allowCameraAndGoLive();
                   }}
                   style={({ pressed }) => [
                     styles.toggle,
@@ -720,16 +693,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
                 {hostState === "starting" ? "Waiting for permission…" : "Publishing…"}
               </Text>
             ) : null}
-            {hostState === "off" || hostState === "error" ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Preview camera only, do not publish"
-                onPress={() => void startPreviewOnly()}
-                style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.controlText}>Preview only</Text>
-              </Pressable>
-            ) : null}
+            
             {hostState === "preview" || hostState === "live" ? (
               <>
                 {micAvailable ? (
@@ -776,6 +740,11 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         /* Buyer: no camera tiles/options ever. Only a small chip
            when action is needed (unmute / reconnect / camera off). */
         <View style={styles.buyerChipWrap} pointerEvents="box-none">
+          {!hasRemoteVideo && viewerStatus ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => setViewerRetry((n) => n + 1)} style={({ pressed }) => [styles.buyerChip, pressed && styles.pressed]}>
+              <Text numberOfLines={2} style={styles.buyerChipText}>{viewerStatus} Tap to reconnect.</Text>
+            </Pressable>
+          ) : null}
           {audioBlocked ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Unmute seller audio" onPress={() => void unmuteAudio()} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
               <Text style={styles.compactStartText}>🔊 Tap to unmute</Text>
@@ -817,7 +786,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    maxWidth: 240,
+    maxWidth: 300,
     flexWrap: "wrap",
   },
   iconButton: {
