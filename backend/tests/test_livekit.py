@@ -146,3 +146,90 @@ def test_show_token_rooms_by_resolved_uuid_for_slug_and_uuid(monkeypatch):
     assert viewer_claims["video"]["room"] == str(show_id)
     assert host_claims["name"] == "Demo Seller"
     assert viewer_claims["name"] == "Demo Buyer"
+
+
+def test_token_claims_exact_shape_and_signature(monkeypatch):
+    """Decoded host/viewer tokens match LiveKit's documented shape:
+    iss=api key, sub=identity, nbf/exp bounded, video grant camelCase.
+    Signature verifies with the exact secret (HS256)."""
+    secret = "test-api-secret-with-enough-length-0123456789"
+    monkeypatch.setenv("LIVEKIT_API_KEY", "APItestkey123")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", secret)
+    for is_host in (True, False):
+        token = create_room_token(
+            show_id="show-uuid",
+            user_id="user-uuid",
+            display_name="Demo Buyer",
+            is_host=is_host,
+        )
+        assert jwt.get_unverified_header(token) == {
+            "alg": "HS256",
+            "typ": "JWT",
+        }
+        claims = jwt.decode(token, secret, algorithms=["HS256"])
+        assert claims["iss"] == "APItestkey123"
+        assert claims["sub"] == "user-uuid"
+        assert claims["name"] == "Demo Buyer"
+        assert 0 < claims["exp"] - claims["nbf"] <= 2 * 3600 + 60
+        video = claims["video"]
+        assert video["roomJoin"] is True
+        assert video["room"] == "show-uuid"
+        assert video["canSubscribe"] is True
+        assert video["canPublish"] is is_host
+        assert video["canPublishData"] is is_host
+        if is_host:
+            assert video["canPublishSources"] == ["camera", "microphone"]
+        else:
+            # Documented subscribe-only shape omits sources entirely.
+            assert "canPublishSources" not in video
+
+
+def test_env_quotes_and_whitespace_are_cleaned(monkeypatch):
+    """Railway paste artefacts must not mint 'invalid token' tokens:
+    quoted key would become iss='"API..."', secret with trailing
+    newline would sign with the wrong secret."""
+    secret = "test-api-secret-with-enough-length-0123456789"
+    monkeypatch.setenv("LIVEKIT_API_KEY", '  "APItestkey123"\n')
+    monkeypatch.setenv("LIVEKIT_API_SECRET", f" '{secret}' \n")
+    token = create_room_token(
+        show_id="show-uuid",
+        user_id="user-uuid",
+        display_name="Demo Buyer",
+        is_host=False,
+    )
+    claims = jwt.decode(token, secret, algorithms=["HS256"])
+    assert claims["iss"] == "APItestkey123"
+
+
+def test_env_internal_whitespace_rejected(monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("LIVEKIT_API_KEY", "API testkey")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")
+    with pytest.raises(RuntimeError, match="whitespace"):
+        create_room_token(
+            show_id="show-uuid",
+            user_id="user-uuid",
+            display_name="Demo Buyer",
+            is_host=False,
+        )
+
+
+def test_server_url_cleaned_and_normalised(monkeypatch):
+    from app.livekit import livekit_diagnostics, livekit_server_url
+
+    monkeypatch.setenv("LIVEKIT_API_KEY", "APItestkey123")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")
+    monkeypatch.setenv(
+        "LIVEKIT_URL", ' "https://shopon-abc.livekit.cloud/" \n'
+    )
+    assert livekit_server_url() == "wss://shopon-abc.livekit.cloud"
+    diag = livekit_diagnostics()
+    assert diag["livekit_host"] == "cloud"
+    assert diag["livekit_config_valid"] is True
+    assert diag["livekit_config_error"] is None
+
+    monkeypatch.setenv("LIVEKIT_URL", "shopon-abc.livekit.cloud")
+    diag = livekit_diagnostics()
+    assert diag["livekit_config_valid"] is False
+    assert diag["livekit_config_error"] == "invalid_url_scheme"

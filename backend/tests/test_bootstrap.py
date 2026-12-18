@@ -194,3 +194,27 @@ def test_health_reports_bootstrap_state(tmp_path, monkeypatch):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["admin_sync"] == "locked"
+
+
+def test_health_livekit_diagnostics_no_secrets(monkeypatch):
+    from app.livekit import livekit_diagnostics
+    monkeypatch.setenv("LIVEKIT_URL", "ws://localhost:7880")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "k")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "s")
+    d = livekit_diagnostics()
+    assert d == {
+        "livekit_configured": True,
+        "livekit_host": "localhost",
+        "livekit_config_valid": True,
+        "livekit_config_error": None,
+    }
+    monkeypatch.setenv("LIVEKIT_URL", "wss://shopon-abc.livekit.cloud")
+    assert livekit_diagnostics()["livekit_host"] == "cloud"
+    monkeypatch.delenv("LIVEKIT_URL")
+    d = livekit_diagnostics()
+    assert d == {
+        "livekit_configured": False,
+        "livekit_host": "missing",
+        "livekit_config_valid": False,
+        "livekit_config_error": "missing",
+    }

@@ -96,6 +96,7 @@ async def health():
     # before uvicorn; its state file lets health report a failed
     # migration/seed as 503 instead of ok-while-data-routes-500.
     from app.bootstrap import read_state
+    from app.livekit import livekit_diagnostics
 
     bootstrap = read_state()
     failed = (
@@ -113,6 +114,9 @@ async def health():
         # active | locked | absent | error | skipped | not_run.
         # Status only — never the ADMIN_PASSWORD value.
         "admin_sync": bootstrap.get("admin_sync", "not_run"),
+        # Booleans/host-type only — never URL or keys. "localhost"
+        # here means buyers on other devices can never connect.
+        **livekit_diagnostics(),
     }
     if bootstrap.get("error"):
         body["bootstrap_error"] = bootstrap["error"]
