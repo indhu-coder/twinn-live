@@ -2,8 +2,10 @@
 
 Every route requires an authenticated user with is_admin=true in the
 database (checked per request, so revoking admin takes effect at
-once); buyers/sellers get 403, logged-out callers 401. The seeded
-demo admin (admin@twinn.live) is prototype-only — see APPLY notes.
+once); buyers/sellers get 403, logged-out callers 401. The admin
+account (admin@twinn.live) takes its password only from the
+ADMIN_PASSWORD env var and is locked/absent without one — it never
+uses the demo seller/buyer password (see app.demo_reset).
 """
 
 import logging

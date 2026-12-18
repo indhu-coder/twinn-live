@@ -16,6 +16,7 @@ or Redis key is touched.
 import json
 import logging
 import os
+import secrets
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -52,6 +53,15 @@ DEMO_SELLER_AVATAR = "https://i.pravatar.cc/200?img=12"
 DEMO_BUYER_AVATAR = "https://i.pravatar.cc/200?img=32"
 DEMO_ADMIN_AVATAR = "https://i.pravatar.cc/200?img=5"
 DEMO_SHOW_TITLE = "Friday Collectibles Drop"
+
+# The admin account is NOT a demo account: its password comes only
+# from the ADMIN_PASSWORD environment variable (Railway Variables
+# hosted, backend/.env locally — never committed, never printed or
+# logged). The demo seller/buyer password ships in the mobile app
+# for quick-fill, so the admin must never share it: anyone with the
+# APK could otherwise log in as admin on the public backend.
+ADMIN_PASSWORD_ENV = "ADMIN_PASSWORD"
+ADMIN_PASSWORD_MIN_LENGTH = 10
 
 # Ten demo items so a full multi-item show can be walked through:
 # pin -> bid -> sold/unsold -> next item, ten times. Tuple shape is
@@ -187,13 +197,100 @@ async def _get_or_create_user(
     return user
 
 
-async def _ensure_demo_accounts(session: AsyncSession) -> tuple[User, User]:
-    """Demo seller (approved) + demo buyer (payment) + demo admin.
+def _admin_password_from_env(environ=None) -> str | None:
+    """ADMIN_PASSWORD if usable, else None. Never logs the value.
 
-    The demo admin (admin@twinn.live, same demo password) is
-    prototype-only: change/remove it before any public deployment.
-    Seeded avatars are only set when empty, so a picture the user
-    uploaded in Account survives a demo reset.
+    A too-short value is treated as unset (with a warning) rather
+    than seeding a weak admin password; the minimum also rejects
+    the demo seller/buyer password if it is ever pasted here.
+    """
+    env = os.environ if environ is None else environ
+    password = env.get(ADMIN_PASSWORD_ENV)
+    if not password or not password.strip():
+        return None
+    if len(password) < ADMIN_PASSWORD_MIN_LENGTH:
+        logger.warning(
+            "%s is set but shorter than %d characters; treating it "
+            "as unset and locking the admin account. Set a longer "
+            "password and restart.",
+            ADMIN_PASSWORD_ENV,
+            ADMIN_PASSWORD_MIN_LENGTH,
+        )
+        return None
+    return password
+
+
+async def sync_admin_account(
+    session: AsyncSession, environ=None
+) -> tuple[User | None, str]:
+    """Sync admin@twinn.live with ADMIN_PASSWORD. Flush only.
+
+    With a usable ADMIN_PASSWORD: the admin exists, is active and
+    is_admin, with that password (so rotating the variable and
+    restarting rotates the login). Without one: no usable admin is
+    left behind — an existing admin row is deactivated, stripped
+    of is_admin and given a random unknown password hash, and a
+    missing one is not created. There is no known-password
+    fallback anywhere.
+
+    Returns (admin user or None, status) where status is
+    "active" | "locked" | "absent" — safe to log/report; the
+    password itself never is. Shared by demo seeding/reset and by
+    the startup bootstrap (app.bootstrap), which runs it on every
+    container start independent of AUTO_SEED_DEMO.
+    """
+    password = _admin_password_from_env(environ)
+    admin = await session.scalar(
+        select(User).where(User.email == DEMO_ADMIN_EMAIL)
+    )
+    if password is not None:
+        if admin is None:
+            admin = User(
+                email=DEMO_ADMIN_EMAIL,
+                display_name="ShopOn Admin",
+                avatar_url=DEMO_ADMIN_AVATAR,
+            )
+            session.add(admin)
+        admin.password_hash = hash_password(password)
+        admin.is_admin = True
+        admin.is_active = True
+        if not admin.avatar_url:
+            admin.avatar_url = DEMO_ADMIN_AVATAR
+        await session.flush()
+        return admin, "active"
+    if admin is None:
+        logger.warning(
+            "%s not set: no admin account created. Set %s and "
+            "restart to enable admin login.",
+            ADMIN_PASSWORD_ENV,
+            ADMIN_PASSWORD_ENV,
+        )
+        return None, "absent"
+    admin.is_admin = False
+    admin.is_active = False
+    admin.password_hash = hash_password(secrets.token_urlsafe(32))
+    await session.flush()
+    logger.warning(
+        "%s not set: existing admin account locked "
+        "(deactivated, admin flag removed, password randomized). "
+        "Set %s and restart to re-enable admin login.",
+        ADMIN_PASSWORD_ENV,
+        ADMIN_PASSWORD_ENV,
+    )
+    return admin, "locked"
+
+
+async def _ensure_demo_accounts(
+    session: AsyncSession,
+) -> tuple[User, User, str]:
+    """Demo seller (approved) + demo buyer (payment) + admin sync.
+
+    Seller/buyer keep the shared demo password (it ships in the
+    app for quick-fill). The admin does not: it is synced from
+    ADMIN_PASSWORD only, and locked/absent without one — see
+    sync_admin_account. Seeded avatars are only set when empty, so
+    a picture the user uploaded in Account survives a demo reset.
+    Returns (seller, buyer, admin_status).
     """
     seller = await _get_or_create_user(
         session, DEMO_SELLER_EMAIL, "Twinn Demo Seller"
@@ -201,14 +298,10 @@ async def _ensure_demo_accounts(session: AsyncSession) -> tuple[User, User]:
     buyer = await _get_or_create_user(
         session, DEMO_BUYER_EMAIL, "Twinn Demo Buyer"
     )
-    admin = await _get_or_create_user(
-        session, DEMO_ADMIN_EMAIL, "ShopOn Admin"
-    )
-    admin.is_admin = True
+    _admin, admin_status = await sync_admin_account(session)
     for user, avatar in (
         (seller, DEMO_SELLER_AVATAR),
         (buyer, DEMO_BUYER_AVATAR),
-        (admin, DEMO_ADMIN_AVATAR),
     ):
         if not user.avatar_url:
             user.avatar_url = avatar
@@ -261,7 +354,7 @@ async def _ensure_demo_accounts(session: AsyncSession) -> tuple[User, User]:
         payment_method.verified = True
         payment_method.is_default = True
         payment_method.verified_at = datetime.now(timezone.utc)
-    return seller, buyer
+    return seller, buyer, admin_status
 
 
 async def reset_demo_database(session: AsyncSession) -> dict:
@@ -272,7 +365,7 @@ async def reset_demo_database(session: AsyncSession) -> dict:
     resets the spec items to DRAFT with image + description,
     and returns the show to SCHEDULED with no ended_at.
     """
-    seller, buyer = await _ensure_demo_accounts(session)
+    seller, buyer, admin_status = await _ensure_demo_accounts(session)
 
     show = await session.scalar(
         select(Show).where(
@@ -409,6 +502,8 @@ async def reset_demo_database(session: AsyncSession) -> dict:
         # their Redis settlement records must be cleared too.
         "previous_item_ids": [str(item_id) for item_id in all_item_ids],
         "items_reset": len(item_ids),
+        # "active" | "locked" | "absent" — never the password.
+        "admin_status": admin_status,
         **counts,
     }
 

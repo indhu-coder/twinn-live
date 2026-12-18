@@ -62,8 +62,15 @@ async def seed_demo() -> dict:
     print(f"redis_cleared: {summary['redis_cleared']}")
     print(f"seller_email: {SELLER_EMAIL}")
     print(f"buyer_email: {BUYER_EMAIL}")
+    # Seller/buyer only — this password ships in the app for
+    # quick-fill. It is NOT the admin password.
+    print(f"demo_seller_buyer_password: {DEMO_PASSWORD}")
     print(f"admin_email: {DEMO_ADMIN_EMAIL}")
-    print(f"demo_password: {DEMO_PASSWORD}")
+    # Status only, never the value: the admin password comes from
+    # the ADMIN_PASSWORD env var (backend/.env locally, Railway
+    # Variables hosted). "locked"/"absent" means ADMIN_PASSWORD
+    # is unset or too short and admin login is disabled.
+    print(f"admin_status: {summary.get('admin_status')}")
     return summary
 
 

@@ -1,4 +1,4 @@
-"""Env-gated startup migration + demo seed for hosted deploys.
+"""Startup admin lockdown + env-gated migration/demo seed.
 
 Why this exists: the hosted database (Neon) used to be migrated and
 seeded from the developer's own machine, which depends on that
@@ -6,6 +6,15 @@ machine's network reaching Neon. With ``AUTO_MIGRATE=true`` the
 container migrates itself before serving; with
 ``AUTO_SEED_DEMO=true`` it also refreshes the demo show. Both are
 off by default, so local development is unchanged.
+
+The admin sync is NOT env-gated: it runs on every container start,
+independent of ``AUTO_SEED_DEMO``, so turning demo seeding off can
+never leave a stale known-password admin on the public backend.
+``admin@twinn.live`` takes its password only from
+``ADMIN_PASSWORD``; without a usable one the account is locked
+(deactivated, admin flag removed, password randomized) or not
+created — see ``app.demo_reset.sync_admin_account``. Locally, set
+``ADMIN_PASSWORD`` in ``backend/.env`` and restart to use admin.
 
 The entrypoint (``scripts/entrypoint.py``) runs :func:`run_bootstrap`
 and then execs uvicorn, so the free single-service settlement
@@ -109,11 +118,40 @@ async def _seed_demo() -> dict:
     return summary
 
 
-def run_bootstrap(environ=None, migrate_fn=None, seed_fn=None) -> dict:
-    """Run enabled bootstrap steps; return (and persist) the state.
+async def _sync_admin(environ=None) -> str:
+    """Sync/lock the admin account; return its status string.
 
-    State values per step: ``disabled`` | ``ok`` | ``error`` |
+    Importing app.db loads backend/.env (via app.config) before
+    ADMIN_PASSWORD is read, so the local .env path works exactly
+    like the hosted Railway variable. The password value itself
+    is never logged or returned.
+    """
+    from app.db import AsyncSessionLocal, engine
+    from app.demo_reset import sync_admin_account
+
+    try:
+        async with AsyncSessionLocal() as session:
+            async with session.begin():
+                _admin, status = await sync_admin_account(session, environ)
+    finally:
+        await engine.dispose()
+    return status
+
+
+def run_bootstrap(
+    environ=None, migrate_fn=None, seed_fn=None, admin_fn=None
+) -> dict:
+    """Run bootstrap steps; return (and persist) the state.
+
+    Migrate/seed state values: ``disabled`` | ``ok`` | ``error`` |
     ``skipped`` (seed skipped because migration failed).
+    ``admin_sync``: ``active`` | ``locked`` | ``absent`` |
+    ``error`` | ``skipped`` (migration failed). The admin sync
+    always runs — even with AUTO_MIGRATE/AUTO_SEED_DEMO off — so
+    a hosted deploy can never keep a stale known-password admin;
+    a successful demo seed already synced it, so it is not
+    repeated then. Failures never crash-loop: they are recorded
+    for /health like migrate/seed failures.
     """
     migrate = auto_migrate_enabled(environ)
     seed = auto_seed_enabled(environ)
@@ -122,12 +160,13 @@ def run_bootstrap(environ=None, migrate_fn=None, seed_fn=None) -> dict:
         "auto_seed_demo": seed,
         "migrate": "disabled",
         "seed": "disabled",
+        "admin_sync": "not_run",
         "error": None,
     }
     if not migrate and not seed:
-        logger.info("AUTO_MIGRATE/AUTO_SEED_DEMO off: skipping bootstrap")
-        _write_state(state, environ)
-        return state
+        logger.info(
+            "AUTO_MIGRATE/AUTO_SEED_DEMO off: admin sync only"
+        )
 
     if migrate:
         try:
@@ -151,6 +190,8 @@ def run_bootstrap(environ=None, migrate_fn=None, seed_fn=None) -> dict:
             try:
                 summary = (seed_fn or (lambda: asyncio.run(_seed_demo())))()
                 state["seed"] = "ok"
+                # Seeding already synced the admin account.
+                state["admin_sync"] = summary.get("admin_status", "ok")
                 logger.info(
                     "AUTO_SEED_DEMO: demo refreshed (item_count=%s, redis_cleared=%s)",
                     summary.get("items_reset"),
@@ -164,6 +205,30 @@ def run_bootstrap(environ=None, migrate_fn=None, seed_fn=None) -> dict:
                 state["seed"] = "error"
                 state["error"] = f"seed: {exc}"
                 logger.exception("AUTO_SEED_DEMO failed; /health will report error")
+
+    if state["admin_sync"] == "not_run":
+        if state["migrate"] == "error":
+            state["admin_sync"] = "skipped"
+            logger.error("Admin sync skipped: migration failed")
+        else:
+            # Runs even if seeding is off or failed: locking down
+            # the admin must not depend on the demo seed.
+            try:
+                status = (
+                    admin_fn
+                    or (lambda: asyncio.run(_sync_admin(environ)))
+                )()
+                state["admin_sync"] = status
+                logger.info("Admin sync: %s", status)
+            except Exception:  # noqa: BLE001 - reported via /health
+                state["admin_sync"] = "error"
+                if not state["error"]:
+                    # Generic on purpose: /health is public, the
+                    # exception detail stays in the deploy logs.
+                    state["error"] = "admin_sync failed (see deploy logs)"
+                logger.exception(
+                    "Admin sync failed; /health will report error"
+                )
 
     _write_state(state, environ)
     return state
@@ -187,6 +252,7 @@ def read_state(environ=None) -> dict:
         "auto_seed_demo": seed,
         "migrate": "disabled" if not migrate else "not_run",
         "seed": "disabled" if not seed else "not_run",
+        "admin_sync": "not_run",
         "error": None,
     }
     try:
@@ -194,7 +260,7 @@ def read_state(environ=None) -> dict:
     except (OSError, ValueError):
         return state
     if isinstance(saved, dict):
-        for key in ("migrate", "seed", "error"):
+        for key in ("migrate", "seed", "admin_sync", "error"):
             if key in saved:
                 state[key] = saved[key]
     return state

@@ -1,11 +1,11 @@
 """Container entrypoint: optional migrate/seed, then uvicorn.
 
 Used as the start command by railway.json, Dockerfile.railway,
-backend/Dockerfile and the Procfile web process. With
-AUTO_MIGRATE/AUTO_SEED_DEMO unset (local default) this is exactly
-``uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}``.
-Bootstrap failures are recorded for /health (see app.bootstrap)
-rather than crash-looping the container.
+backend/Dockerfile and the Procfile web process. The admin sync
+(ADMIN_PASSWORD lockdown, see app.bootstrap) always runs first;
+AUTO_MIGRATE/AUTO_SEED_DEMO additionally gate migration and demo
+seeding. Bootstrap failures are recorded for /health (see
+app.bootstrap) rather than crash-looping the container.
 """
 
 import logging

@@ -98,7 +98,11 @@ async def health():
     from app.bootstrap import read_state
 
     bootstrap = read_state()
-    failed = bootstrap["migrate"] == "error" or bootstrap["seed"] == "error"
+    failed = (
+        bootstrap["migrate"] == "error"
+        or bootstrap["seed"] == "error"
+        or bootstrap.get("admin_sync") == "error"
+    )
     body = {
         "status": "error" if failed else "ok",
         "free_single_service": str(FREE_SINGLE_SERVICE).lower(),
@@ -106,6 +110,9 @@ async def health():
         "auto_seed_demo": str(bootstrap["auto_seed_demo"]).lower(),
         "migrate": bootstrap["migrate"],
         "seed": bootstrap["seed"],
+        # active | locked | absent | error | skipped | not_run.
+        # Status only — never the ADMIN_PASSWORD value.
+        "admin_sync": bootstrap.get("admin_sync", "not_run"),
     }
     if bootstrap.get("error"):
         body["bootstrap_error"] = bootstrap["error"]
