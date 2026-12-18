@@ -298,7 +298,7 @@ export function LiveChatOverlay({ chat }: { chat: ChatMessage[] }) {
             </Text>
           ) : (
             <View key={message.id} style={styles.chatRow}>
-              <Avatar name={message.name} avatarUrl={message.avatarUrl} size={34} />
+              <Avatar name={message.name} avatarUrl={message.avatarUrl} size={30} />
               <View style={styles.chatBubbleText}>
                 <Text numberOfLines={1} style={styles.chatName}>{message.name}</Text>
                 <Text style={styles.chatText}>{message.text}</Text>
@@ -402,7 +402,7 @@ export function PinnedProductOverlay({
   return (
     <View style={[styles.pinnedCard, boosted && styles.pinnedCardBoosted]}>
       <View style={styles.pinnedThumb}>
-        <ItemImage imageUrl={imageUrl} title={title} height={56} />
+        <ItemImage imageUrl={imageUrl} title={title} height={54} />
       </View>
       <View style={styles.pinnedInfo}>
         {statusLabel !== "PINNED ITEM" ? (
@@ -540,9 +540,6 @@ export function ViewerCountPill({
       <Text style={styles.viewerPillText}>
         {count != null ? count : live ? "Live" : "—"}
       </Text>
-      <View style={styles.viewerChevron}>
-        <Text style={styles.viewerChevronText}>⌄</Text>
-      </View>
     </Pressable>
   );
 }
@@ -615,7 +612,7 @@ export function WinningLine({
 }) {
   return (
     <View style={styles.winningRow}>
-      <Avatar name={name} avatarUrl={avatarUrl} size={20} />
+      <Avatar name={name} avatarUrl={avatarUrl} size={18} />
       <Text numberOfLines={1} style={styles.winningLine}>
         {name} is <Text style={styles.winningWord}>winning!</Text>
       </Text>
@@ -661,7 +658,7 @@ export function LiveBidBar({
     <View style={styles.bidBarWrap}>
       {winningName ? (
         <View style={styles.winningRow}>
-          <Avatar name={winningName} avatarUrl={winningAvatarUrl} size={20} />
+          <Avatar name={winningName} avatarUrl={winningAvatarUrl} size={18} />
           <Text numberOfLines={1} style={styles.winningLine}>
             {winningName} is <Text style={styles.winningWord}>winning!</Text>
           </Text>
@@ -720,19 +717,19 @@ export function LiveBidBar({
 export function LiveBottomGradient() {
   return (
     <View pointerEvents="none" style={styles.gradient}>
+      <View style={[styles.gradientBand, { opacity: 0.06 }]} />
       <View style={[styles.gradientBand, { opacity: 0.18 }]} />
       <View style={[styles.gradientBand, { opacity: 0.38 }]} />
-      <View style={[styles.gradientBand, { opacity: 0.62 }]} />
-      <View style={[styles.gradientBand, { opacity: 0.88 }]} />
+      <View style={[styles.gradientBand, { opacity: 0.66 }]} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  estimateText: { color: "rgba(255,255,255,.72)", fontSize: 11, lineHeight: 14, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
+  estimateText: { color: "rgba(255,255,255,.72)", fontSize: 10, lineHeight: 12, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   bidEstimate: { color: colors.onYellow, fontSize: 10, lineHeight: 12, opacity: 0.75 },
   pressed: { opacity: 0.72 },
-  rail: { position: "absolute", right: 8, bottom: 196, width: 56, alignItems: "center", gap: 13, zIndex: 20 },
+  rail: { position: "absolute", right: 6, top: "41%", width: 52, alignItems: "center", gap: 7, zIndex: 20 },
   heartWrap: { alignItems: "center", justifyContent: "center" },
   heartLayer: {
     position: "absolute",
@@ -743,7 +740,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     zIndex: 30,
   },
-  heartCircle: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.55)", alignItems: "center", justifyContent: "center" },
+  heartCircle: { width: 42, height: 42, borderRadius: 21, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.55)", alignItems: "center", justifyContent: "center" },
   heartCount: { color: colors.heartYellow, fontSize: 9, fontWeight: "700", lineHeight: 10, marginTop: -5 },
   floatingHeart: { position: "absolute", bottom: 0, fontSize: 18 },
   heartButton: {
@@ -757,19 +754,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingVertical: 4,
   },
-  heartIcon: { color: colors.heartYellow, fontSize: 22, lineHeight: 26, textShadowColor: "rgba(0,0,0,.6)", textShadowRadius: 3 },
-  railButton: { width: 52, minHeight: 44, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
+  heartIcon: { color: colors.heartYellow, fontSize: 20, lineHeight: 23, textShadowColor: "rgba(0,0,0,.6)", textShadowRadius: 3 },
+  railButton: { width: 52, minHeight: 40, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
   railButtonBoosted: { opacity: 1 },
-  railIcon: { color: colors.liveText, fontSize: 23, lineHeight: 27, fontWeight: "300", textShadowColor: "rgba(0,0,0,.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
-  railLabel: { color: colors.liveText, fontSize: 10, fontWeight: "600", lineHeight: 13, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  railIcon: { color: colors.liveText, fontSize: 24, lineHeight: 26, fontWeight: "300", textShadowColor: "rgba(0,0,0,.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  railLabel: { color: colors.liveText, fontSize: 10, fontWeight: "600", lineHeight: 12, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   railBadge: { position: "absolute", top: -2, right: 2, minWidth: 20, height: 17, borderRadius: 9, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", paddingHorizontal: 4, zIndex: 2 },
   railBadgeText: { color: "#111111", fontSize: 10, fontWeight: "800" },
-  giveawayPill: { position: "absolute", top: 108, right: 0, width: 122, borderTopLeftRadius: 14, borderBottomLeftRadius: 14, backgroundColor: "rgba(18,18,20,.58)", paddingLeft: 14, paddingRight: 10, paddingVertical: 10, zIndex: 20 },
-  giveawayPillText: { color: colors.liveText, fontSize: 15, fontWeight: "800", textShadowColor: "rgba(0,0,0,.7)", textShadowRadius: 3 },
-  giveawaySub: { color: "rgba(255,255,255,.78)", fontSize: 10, lineHeight: 12 },
+  giveawayPill: { position: "absolute", top: 60, right: 0, width: 105, borderTopLeftRadius: 12, borderBottomLeftRadius: 12, backgroundColor: "rgba(18,18,20,.45)", paddingLeft: 12, paddingRight: 8, paddingVertical: 8, zIndex: 20 },
+  giveawayPillText: { color: colors.liveText, fontSize: 13, fontWeight: "800", textShadowColor: "rgba(0,0,0,.7)", textShadowRadius: 3 },
+  giveawaySub: { color: "rgba(255,255,255,.78)", fontSize: 9, lineHeight: 11 },
   giveawayEntriesRow: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 3 },
-  giveawayGift: { fontSize: 19 },
-  giveawayCount: { color: colors.liveText, fontSize: 15, fontWeight: "800", lineHeight: 17 },
+  giveawayGift: { fontSize: 16 },
+  giveawayCount: { color: colors.liveText, fontSize: 13, fontWeight: "800", lineHeight: 15 },
   sheetWrap: {
     position: "absolute",
     left: 0,
@@ -818,14 +815,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sheetCloseText: { color: colors.liveText, fontWeight: "700" },
-  chatOverlay: { position: "absolute", left: 12, bottom: 252, width: "72%", maxWidth: 300, zIndex: 15 },
-  chatScroll: { maxHeight: 188 },
-  chatContent: { gap: 11, paddingVertical: 2 },
+  chatOverlay: { position: "absolute", left: 12, bottom: 196, width: "68%", maxWidth: 260, zIndex: 15 },
+  chatScroll: { maxHeight: 150 },
+  chatContent: { gap: 8, paddingVertical: 2 },
   // Transparent chat (user request): no bubble/yellow background at
   // all — white text with a soft shadow straight over the stage,
   // avatar + name + message inline like the reference.
-  chatText: { color: colors.liveText, fontSize: 13, fontWeight: "700", lineHeight: 17, flexShrink: 1, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
-  chatName: { color: "rgba(255,255,255,.66)", fontSize: 11, lineHeight: 14, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  chatText: { color: colors.liveText, fontSize: 12, fontWeight: "700", lineHeight: 15, flexShrink: 1, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  chatName: { color: "rgba(255,255,255,.66)", fontSize: 10, lineHeight: 12, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
   chatBubbleText: { flexShrink: 1, minWidth: 0 },
   systemText: {
     color: colors.heartYellow,
@@ -836,13 +833,13 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
-  composer: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "transparent" },
-  composerInput: { flex: 1, minWidth: 0, height: 44, borderRadius: radii.pill, paddingHorizontal: 16, color: colors.liveText, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.52)", fontSize: 13 },
-  composerSend: { minWidth: 56, height: 44, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
+  composer: { flexDirection: "row", alignItems: "center", gap: 8, paddingRight: 58, backgroundColor: "transparent" },
+  composerInput: { flex: 1, minWidth: 0, height: 42, borderRadius: radii.pill, paddingHorizontal: 14, color: colors.liveText, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.52)", fontSize: 12 },
+  composerSend: { minWidth: 52, height: 42, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   composerSendText: { color: colors.onYellow, fontWeight: "700" },
-  pinnedCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: "transparent", zIndex: 16 },
+  pinnedCard: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "transparent", zIndex: 16 },
   pinnedCardBoosted: { opacity: 1 },
-  pinnedThumb: { width: 56, height: 56, borderRadius: 10, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,.35)" },
+  pinnedThumb: { width: 54, height: 54, borderRadius: 10, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,.35)" },
   pinnedInfo: { flex: 1, minWidth: 0, gap: 2 },
   pinnedStatus: {
     color: colors.heartYellow,
@@ -850,13 +847,13 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 1.2,
   },
-  pinnedTitle: { color: colors.liveText, fontSize: 14, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
-  pinnedPrice: { color: colors.liveText, fontSize: 16, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
-  pinnedCondition: { color: "rgba(255,255,255,.88)", fontSize: 12, lineHeight: 15, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
-  shippingChip: { alignSelf: "flex-start", backgroundColor: "rgba(30,30,32,.55)", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, marginTop: 2 },
-  shippingChipText: { color: colors.liveText, fontSize: 10, fontWeight: "600" },
-  pinnedTimer: { color: "#ff3b30", fontSize: 13, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
-  gradient: { position: "absolute", left: 0, right: 0, bottom: 0, height: 340, zIndex: 5 },
+  pinnedTitle: { color: colors.liveText, fontSize: 13, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  pinnedPrice: { color: colors.liveText, fontSize: 15, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  pinnedCondition: { color: "rgba(255,255,255,.88)", fontSize: 11, lineHeight: 13, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  shippingChip: { alignSelf: "flex-start", backgroundColor: "rgba(30,30,32,.45)", borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2, marginTop: 1 },
+  shippingChipText: { color: colors.liveText, fontSize: 9, fontWeight: "600" },
+  pinnedTimer: { color: "#ff3b30", fontSize: 12, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  gradient: { position: "absolute", left: 0, right: 0, bottom: 0, height: 180, zIndex: 5 },
   gradientBand: { flex: 1, backgroundColor: "#000000" },
   shopRailButton: { width: 52, alignItems: "center", backgroundColor: "transparent", gap: 3 },
   shopThumb: { width: 44, height: 44, borderRadius: 9, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,.85)" },
@@ -874,21 +871,21 @@ const styles = StyleSheet.create({
   chatAvatarText: { color: colors.onAccent, fontSize: 11, fontWeight: "700" },
   pinnedRight: { alignItems: "flex-end", gap: 1 },
   pinnedMeta: { color: colors.liveMuted, fontSize: 11, fontWeight: "700" },
-  followPill: { minHeight: 34, borderRadius: radii.pill, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center", paddingHorizontal: 17 },
-  followPillActive: { backgroundColor: colors.liveOverlay, borderWidth: 1, borderColor: colors.brandYellow },
-  followText: { color: colors.onYellow, fontSize: 12, fontWeight: "800" },
-  followTextActive: { color: colors.brandYellow },
-  watchChip: { alignSelf: "flex-start", width: 118, backgroundColor: "rgba(18,18,20,.58)", borderRadius: 14, paddingHorizontal: 12, paddingTop: 16, paddingBottom: 10, marginTop: 14 },
-  watchChipText: { color: colors.liveText, fontSize: 12, fontWeight: "800" },
-  watchCoin: { position: "absolute", top: -14, alignSelf: "center", width: 30, height: 30, borderRadius: 15, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "rgba(255,255,255,.85)" },
-  watchCoinText: { color: "#ffffff", fontSize: 15, fontWeight: "800" },
-  watchTimer: { color: "rgba(255,255,255,.72)", fontSize: 11, textAlign: "center", marginTop: 2 },
-  watchProgressTrack: { height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,.28)", marginTop: 7, overflow: "hidden" },
+  followPill: { minHeight: 30, borderRadius: radii.pill, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
+  followPillActive: { backgroundColor: colors.brandYellow },
+  followText: { color: colors.onYellow, fontSize: 11, fontWeight: "800" },
+  followTextActive: { color: colors.onYellow },
+  watchChip: { alignSelf: "flex-start", width: 110, backgroundColor: "rgba(18,18,20,.45)", borderRadius: 12, paddingHorizontal: 10, paddingTop: 13, paddingBottom: 7, marginTop: 12 },
+  watchChipText: { color: colors.liveText, fontSize: 11, fontWeight: "800" },
+  watchCoin: { position: "absolute", top: -12, alignSelf: "center", width: 26, height: 26, borderRadius: 13, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "rgba(255,255,255,.85)" },
+  watchCoinText: { color: "#ffffff", fontSize: 13, fontWeight: "800" },
+  watchTimer: { color: "rgba(255,255,255,.72)", fontSize: 10, textAlign: "center", marginTop: 1 },
+  watchProgressTrack: { height: 3, borderRadius: 2, backgroundColor: "rgba(255,255,255,.28)", marginTop: 5, overflow: "hidden" },
   watchProgressFill: { height: 4, borderRadius: 2, backgroundColor: colors.brandYellow },
-  viewerPill: { position: "absolute", top: 52, right: 12, flexDirection: "row", alignItems: "center", gap: 7, minHeight: 38, borderRadius: radii.pill, backgroundColor: "rgba(18,18,20,.52)", paddingLeft: 3, paddingRight: 3, zIndex: 21 },
+  viewerPill: { position: "absolute", top: 12, right: 56, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, borderRadius: radii.pill, backgroundColor: "rgba(18,18,20,.45)", paddingLeft: 2, paddingRight: 10, zIndex: 21 },
   viewerPillIdle: { opacity: 0.85 },
-  viewerPillText: { color: colors.liveText, fontSize: 14, fontWeight: "800", textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 4 },
-  viewerLiveIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.live, alignItems: "center", justifyContent: "center" },
+  viewerPillText: { color: colors.liveText, fontSize: 13, fontWeight: "800", textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 4 },
+  viewerLiveIcon: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.live, alignItems: "center", justifyContent: "center" },
   viewerLiveIconText: { color: "#ffffff", fontSize: 9, fontWeight: "800" },
   viewerChevron: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(18,18,20,.52)", alignItems: "center", justifyContent: "center" },
   viewerChevronText: { color: "#ffffff", fontSize: 19, lineHeight: 21 },
@@ -931,17 +928,17 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   wonCloseText: { color: colors.liveText, fontSize: 12, fontWeight: "700" },
-  bidBarWrap: { gap: 8 },
-  winningLine: { color: colors.liveText, fontSize: 13, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  bidBarWrap: { gap: 6 },
+  winningLine: { color: colors.liveText, fontSize: 12, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
   winningRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   winningWord: { color: colors.heartYellow },
   bidNote: { color: colors.liveMuted, fontWeight: "700", fontSize: 12, textAlign: "center", paddingVertical: 10 },
-  awaitingBar: { minHeight: 52, borderRadius: radii.pill, backgroundColor: "rgba(90,90,92,.5)", alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.lg },
-  awaitingText: { color: colors.liveText, fontSize: 13, fontWeight: "700", textAlign: "center" },
-  bidRow: { flexDirection: "row", gap: 12 },
-  customButton: { flex: 0.86, height: 54, borderRadius: 27, backgroundColor: "rgba(105,105,108,.55)", alignItems: "center", justifyContent: "center" },
-  customButtonText: { color: colors.liveText, fontSize: 14, fontWeight: "700" },
-  bigBidButton: { flex: 1.28, height: 54, borderRadius: 27, backgroundColor: colors.yellow, borderWidth: 2, borderColor: "rgba(255,214,10,.95)", alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, shadowColor: "#000000", shadowOpacity: 0.35, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
-  bigBidText: { color: colors.onYellow, fontSize: 15, fontWeight: "800" },
-  bigBidArrows: { color: "rgba(17,17,17,.55)", fontSize: 16, fontWeight: "900" },
+  awaitingBar: { minHeight: 50, borderRadius: radii.pill, backgroundColor: "rgba(90,90,92,.5)", alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.lg },
+  awaitingText: { color: colors.liveText, fontSize: 12, fontWeight: "700", textAlign: "center" },
+  bidRow: { flexDirection: "row", gap: 10 },
+  customButton: { flex: 0.86, height: 50, borderRadius: 25, backgroundColor: "rgba(105,105,108,.45)", alignItems: "center", justifyContent: "center" },
+  customButtonText: { color: colors.liveText, fontSize: 13, fontWeight: "700" },
+  bigBidButton: { flex: 1.28, height: 50, borderRadius: 25, backgroundColor: colors.yellow, borderWidth: 2, borderColor: "rgba(255,214,10,.95)", alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, shadowColor: "#000000", shadowOpacity: 0.35, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
+  bigBidText: { color: colors.onYellow, fontSize: 14, fontWeight: "800" },
+  bigBidArrows: { color: "rgba(17,17,17,.55)", fontSize: 14, fontWeight: "900" },
 });

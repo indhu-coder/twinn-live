@@ -22,7 +22,7 @@ import { Track } from "livekit-client";
 
 import { useAuctionSocket } from "../hooks/useAuctionSocket";
 import { useAuth } from "../auth";
-import { CurrencySelector, useCurrency } from "../currency";
+import { useCurrency } from "../currency";
 import { colors, radii, spacing } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
 import { useRouter } from "expo-router";
@@ -435,7 +435,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       {/* Top-left: seller identity + LIVE pill */}
       <View style={[styles.topLeft, feedMode && styles.topLeftFeed]}>
         <View style={styles.sellerRow}>
-          <Avatar name={sellerName} avatarUrl={sellerAvatarUrl} size={40} />
+          <Avatar name={sellerName} avatarUrl={sellerAvatarUrl} size={36} />
           <View style={styles.sellerInfo}>
             <Text numberOfLines={1} style={styles.sellerName}>
               {sellerName || showTitle || "ShopOn show"}
@@ -585,7 +585,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
       {/* Chat composer + Custom/Bid row above the bottom edge */}
       <View style={styles.bottomStack}>
-        <View style={styles.currencyRow}><CurrencySelector dark /></View>
         <LiveChatComposer
           value={chatInput}
           onChangeText={setChatInput}
@@ -680,8 +679,8 @@ const styles = StyleSheet.create({
   video: { position: "absolute", width: "100%", height: "100%" },
   videoFallback: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.liveBackground },
   fallbackText: { position: "absolute", top: 210, left: 24, right: 76, color: colors.liveText, fontSize: 12, fontWeight: "700", textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 4 },
-  topLeft: { position: "absolute", top: 52, left: 12, right: 150, gap: 6, zIndex: 20 },
-  topLeftFeed: { top: 52, left: 12 },
+  topLeft: { position: "absolute", top: 12, left: 12, right: 138, gap: 4, zIndex: 20 },
+  topLeftFeed: { top: 12, left: 12 },
   sellerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   sellerAvatar: {
     width: 36,
@@ -693,8 +692,8 @@ const styles = StyleSheet.create({
   },
   sellerAvatarText: { color: colors.onYellow, fontWeight: "700", fontSize: 12 },
   sellerInfo: { flexShrink: 1, minWidth: 0 },
-  sellerName: { color: colors.liveText, fontWeight: "800", fontSize: 14, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
-  showTitle: { color: "rgba(255,255,255,.85)", fontWeight: "600", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
+  sellerName: { color: colors.liveText, fontWeight: "800", fontSize: 13, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
+  showTitle: { color: "rgba(255,255,255,.85)", fontWeight: "600", fontSize: 10, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
   livePill: {
     backgroundColor: colors.live,
     borderRadius: radii.pill,
@@ -787,7 +786,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   pinButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 12 },
-  bottomStack: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 40, paddingHorizontal: 14, paddingBottom: 18, gap: 9, backgroundColor: "transparent" },
+  bottomStack: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 40, paddingHorizontal: 12, paddingBottom: 12, gap: 6, backgroundColor: "transparent" },
   swipeTrack: {
     alignSelf: "center",
     width: "92%",

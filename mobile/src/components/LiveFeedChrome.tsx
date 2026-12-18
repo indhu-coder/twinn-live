@@ -16,6 +16,8 @@ export function LiveFeedChrome({
   total: number;
   onBack: () => void;
 }) {
+  void index;
+  void total;
   return (
     <View style={styles.root} pointerEvents="box-none">
       <Pressable
@@ -24,13 +26,8 @@ export function LiveFeedChrome({
         onPress={onBack}
         style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
       >
-        <Text style={styles.backText}>‹</Text>
+        <Text style={styles.backText}>⌄</Text>
       </Pressable>
-      <View style={styles.indicator} pointerEvents="none">
-        <Text style={styles.indicatorText}>
-          {Math.min(index + 1, total)} / {total}
-        </Text>
-      </View>
     </View>
   );
 }
@@ -78,20 +75,20 @@ const styles = StyleSheet.create({
     zIndex: 60,
     flexDirection: "row",
     alignItems: "flex-start",
-    justifyContent: "space-between",
-    padding: spacing.md,
+    justifyContent: "flex-end",
+    padding: 12,
   },
   backButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(0,0,0,.62)",
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "rgba(0,0,0,.45)",
     borderWidth: 1,
     borderColor: colors.liveBorder,
     alignItems: "center",
     justifyContent: "center",
   },
-  backText: { color: colors.liveText, fontSize: 16, fontWeight: "700", lineHeight: 28 },
+  backText: { color: colors.liveText, fontSize: 20, fontWeight: "700", lineHeight: 22 },
   indicator: {
     minHeight: 32,
     borderRadius: radii.pill,

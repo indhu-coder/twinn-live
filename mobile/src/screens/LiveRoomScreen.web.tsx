@@ -11,7 +11,7 @@ import { useRouter } from "expo-router";
 
 import { useAuctionSocket } from "../hooks/useAuctionSocket";
 import { useAuth } from "../auth";
-import { CurrencySelector, useCurrency } from "../currency";
+import { useCurrency } from "../currency";
 import { colors, radii, spacing } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
 import { Avatar } from "../components/Avatar";
@@ -441,7 +441,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           {/* Top-left: LIVE pill + seller identity */}
           <View style={[styles.topLeft, feedMode && styles.topLeftFeed]}>
             <View style={styles.sellerRow}>
-              <Avatar name={sellerName} avatarUrl={sellerAvatarUrl} size={40} />
+              <Avatar name={sellerName} avatarUrl={sellerAvatarUrl} size={36} />
               <View style={styles.sellerInfo}>
                 <Text numberOfLines={1} style={styles.sellerName}>
                   {sellerName || showTitle || "ShopOn show"}
@@ -513,9 +513,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           {/* Bottom overlay stack over the stage: composer, winning
               line, pinned row, Custom/Bid — no black bars. */}
           <View style={styles.bottomStack} pointerEvents="box-none">
-            <View style={styles.currencyRow}>
-              <CurrencySelector dark />
-            </View>
             <LiveChatComposer
               value={chatInput}
               onChangeText={setChatInput}
@@ -703,7 +700,7 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 10,
   },
-  topLeftFeed: { top: 52, left: 12 },
+  topLeftFeed: { top: 12, left: 12 },
   shopSheet: {
     position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: "78%",
     zIndex: 45, backgroundColor: colors.liveBackground,
@@ -721,7 +718,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   shopCloseText: { color: colors.liveText, fontWeight: "700", fontSize: 12 },
-  topLeft: { position: "absolute", top: 52, left: 12, right: 150, gap: 6, zIndex: 20 },
+  topLeft: { position: "absolute", top: 12, left: 12, right: 138, gap: 4, zIndex: 20 },
   sellerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   sellerAvatar: {
     width: 36,
@@ -733,8 +730,8 @@ const styles = StyleSheet.create({
   },
   sellerAvatarText: { color: colors.onYellow, fontWeight: "700", fontSize: 12 },
   sellerInfo: { flexShrink: 1, minWidth: 0 },
-  sellerName: { color: colors.liveText, fontWeight: "800", fontSize: 14, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
-  showTitle: { color: "rgba(255,255,255,.85)", fontWeight: "600", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
+  sellerName: { color: colors.liveText, fontWeight: "800", fontSize: 13, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
+  showTitle: { color: "rgba(255,255,255,.85)", fontWeight: "600", fontSize: 10, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
   livePill: {
     flexDirection: "row",
     alignItems: "center",
@@ -855,9 +852,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingHorizontal: 14,
-    paddingBottom: 18,
-    gap: 9,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    gap: 6,
     zIndex: 30,
   },
   currencyRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: -4 },

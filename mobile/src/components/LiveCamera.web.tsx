@@ -780,10 +780,6 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
             <Pressable accessibilityRole="button" accessibilityLabel="Unmute seller audio" onPress={() => void unmuteAudio()} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
               <Text style={styles.compactStartText}>🔊 Tap to unmute</Text>
             </Pressable>
-          ) : !hasRemoteVideo ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => setViewerRetry((value) => value + 1)} style={({ pressed }) => [styles.buyerChip, pressed && styles.pressed]}>
-              <Text style={styles.buyerChipText}>Seller camera off · ↻</Text>
-            </Pressable>
           ) : null}
         </View>
       )}
