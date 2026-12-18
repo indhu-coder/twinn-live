@@ -37,6 +37,7 @@ import {
   PinnedProductOverlay,
   ViewerCountPill,
   WatchToEarnChip,
+  WinningLine,
   WonOverlay,
 } from "../components/LiveRoomChrome";
 import { LiveRoomSheets } from "../components/LiveSheets";
@@ -77,7 +78,7 @@ type ShowResponse = {
 
 registerGlobals();
 
-function RoomVideoView({ fallback, isHost }: { fallback?: ReactNode; isHost: boolean }) {
+function RoomVideoView({ fallback, isHost, setupMode }: { fallback?: ReactNode; isHost: boolean; setupMode?: boolean }) {
   const tracks = useTracks([Track.Source.Camera]);
   const refs = tracks.filter(isTrackReference);
   // Buyer must see the SELLER (remote) track; host sees own preview.
@@ -96,11 +97,11 @@ function RoomVideoView({ fallback, isHost }: { fallback?: ReactNode; isHost: boo
   ) : (
     <View style={styles.videoFallback}>
       {fallback}
-      <Text style={styles.fallbackText}>
-        {isHost
-          ? "Tap Allow camera & go live — buyers see you only after that."
-          : "Seller camera isn't live yet — showing the product. It appears here automatically when the seller goes live with camera."}
-      </Text>
+      {isHost && setupMode ? (
+        <Text style={styles.fallbackText}>
+          Tap Allow camera & go live — buyers see you only after that.
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -108,12 +109,37 @@ function RoomVideoView({ fallback, isHost }: { fallback?: ReactNode; isHost: boo
 function HostStreamControls({
   publishEnabled,
   onAllowCamera,
+  setupMode,
 }: {
   publishEnabled: boolean;
   onAllowCamera: () => void;
+  setupMode?: boolean;
 }) {
   const { localParticipant, isCameraEnabled, isMicrophoneEnabled } =
     useLocalParticipant();
+
+  if (!setupMode) {
+    // During live: compact icon controls only, no setup panel.
+    return (
+      <View style={styles.compactControls}>
+        {!publishEnabled ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Allow camera and go live to buyers" style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]} onPress={onAllowCamera}>
+            <Text style={styles.compactStartText}>📷 Go live</Text>
+          </Pressable>
+        ) : (
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}>
+              <Text style={styles.iconText}>{isMicrophoneEnabled ? "🎤" : "🔇"}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void localParticipant.setCameraEnabled(!isCameraEnabled)}>
+              <Text style={styles.iconText}>{isCameraEnabled ? "📷" : "🚫"}</Text>
+            </Pressable>
+            {isCameraEnabled ? <Text style={styles.compactLive}>● Live</Text> : null}
+          </>
+        )}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.streamControls}>
@@ -308,6 +334,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     room?.role === "host" ||
     (user?.role === "seller" && Boolean(sellerId) && user.id === sellerId);
   const showLive = !showEnded && showStatus === "live";
+  const liveNow = !showEnded && !auction.isEnded && Boolean(auction.pinnedItemId);
+  const cameraSetupMode = isHost && !showLive && !showEnded && !auction.pinnedItemId;
   const runGiveaway = async () => {
     if (!isHost || giveawayBusy || !resolvedShowId) return;
     setGiveawayBusy(true);
@@ -318,7 +346,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
         body: JSON.stringify({ title: "Show giveaway", weight: "0" }),
       });
       setGiveawayMessage("Giveaway awarded to a viewer 🎁");
-      showToast("Giveaway awarded 🎁");
     } catch (reason) {
       setGiveawayMessage(
         reason instanceof Error
@@ -350,7 +377,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     <ItemImage
       imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
       title={auction.pinnedItem ?? showTitle ?? "Live show"}
-      height={640}
+      height={feedMode && pageHeight ? pageHeight : 760}
+      square
     />
   );
 
@@ -381,10 +409,11 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             )
           }
         >
-          <RoomVideoView fallback={productFallback} isHost={room.role === "host"} />
+          <RoomVideoView fallback={productFallback} isHost={room.role === "host"} setupMode={cameraSetupMode} />
           {room.role === "host" ? (
             <HostStreamControls
               publishEnabled={publishEnabled}
+              setupMode={cameraSetupMode}
               onAllowCamera={() => setPublishEnabled(true)}
             />
           ) : null}
@@ -406,57 +435,26 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       {/* Top-left: seller identity + LIVE pill */}
       <View style={[styles.topLeft, feedMode && styles.topLeftFeed]}>
         <View style={styles.sellerRow}>
-          <Avatar name={sellerName} avatarUrl={sellerAvatarUrl} size={34} />
+          <Avatar name={sellerName} avatarUrl={sellerAvatarUrl} size={40} />
           <View style={styles.sellerInfo}>
             <Text numberOfLines={1} style={styles.sellerName}>
               {sellerName || showTitle || "ShopOn show"}
             </Text>
+            {/* No rating/shipping data in backend: show title, never
+                an invented star score. */}
             <Text numberOfLines={1} style={styles.showTitle}>
-              {showTitle || "Live show"}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.livePill,
-              (showEnded || auction.isEnded || !auction.pinnedItemId) &&
-                styles.endedPill,
-            ]}
-          >
-            <Text
-              style={[
-                styles.livePillText,
-                (showEnded || auction.isEnded || !auction.pinnedItemId) &&
-                  styles.endedPillText,
-              ]}
-            >
               {showEnded
-                ? "SHOW ENDED"
+                ? "Show ended"
                 : auction.isEnded
-                  ? "AUCTION ENDED"
+                  ? "Auction ended"
                   : auction.pinnedItemId
-                    ? "● LIVE"
-                    : "NOT LIVE"}
+                    ? showTitle || "Live show"
+                    : "Not live yet"}
             </Text>
           </View>
-        </View>
-        <View style={styles.chipRow}>
           {!isHost && room ? <FollowPill sellerName={sellerName} sellerId={sellerId} /> : null}
-          <WatchToEarnChip />
         </View>
-        <Text style={styles.timerChip}>
-          60s · Sudden death — timer never extends
-        </Text>
-        {auction.bidHistory.length > 0 ? (
-          <Text style={styles.historyLine}>
-            Latest bid: {auction.bidHistory[0].bidderName} ·{" "}
-            {formatMoney(auction.bidHistory[0].amountCents)}
-          </Text>
-        ) : null}
-        {auction.bidError ? (
-          <Text accessibilityRole="alert" style={styles.bidError}>
-            {auction.bidError}
-          </Text>
-        ) : null}
+        {liveNow ? <WatchToEarnChip /> : null}
         {liveKitStatus ? (
           <Text accessibilityRole="alert" style={styles.bidError}>
             {liveKitStatus}
@@ -487,31 +485,11 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       />
 
       {/* Left chat overlay + pinned product card */}
-      <View style={styles.chatWrap} pointerEvents="box-none">
-        <LiveChatOverlay chat={auction.chat} />
-      </View>
-      <View style={styles.pinnedWrap} pointerEvents="box-none">
-        <PinnedProductOverlay
-          title={pinnedItem}
-          imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
-          priceLabel={formatMoney(
-            auction.isEnded ? frozenCents : auction.currentBidCents,
-          )}
-          estimateLabel={estimate((auction.isEnded ? frozenCents : auction.currentBidCents) / 100)}
-          timerLabel={auction.isEnded ? "Ended" : auction.countdown}
-          statusLabel={
-            showEnded || auction.isEnded
-              ? auction.hasWinner
-                ? "SOLD ITEM"
-                : "ENDED ITEM"
-              : auction.pinnedItemId
-                ? "PINNED ITEM"
-                : "UP NEXT"
-          }
-          boosted={boosted}
-        />
-      </View>
-
+      {!cameraSetupMode ? (
+        <View style={styles.chatWrap} pointerEvents="box-none">
+          <LiveChatOverlay chat={auction.chat} />
+        </View>
+      ) : null}
       {/* Right action rail: heart, Boost, Clip, Wallet, Shop */}
       <View style={styles.railWrap} pointerEvents="box-none">
         <LiveActionRail
@@ -607,6 +585,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
       {/* Chat composer + Custom/Bid row above the bottom edge */}
       <View style={styles.bottomStack}>
+        <View style={styles.currencyRow}><CurrencySelector dark /></View>
         <LiveChatComposer
           value={chatInput}
           onChangeText={setChatInput}
@@ -615,11 +594,45 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             setChatInput("");
           }}
         />
-        <View style={styles.bidBarPad}>
+        {liveNow && auction.hasWinner && winnerName ? (
+          <WinningLine
+            name={winnerName}
+            avatarUrl={
+              auction.winnerAvatarUrl ??
+              showItems.find((item) => item.item_id === auction.pinnedItemId)
+                ?.winner_avatar_url ??
+              null
+            }
+          />
+        ) : null}
+        <PinnedProductOverlay
+          title={pinnedItem}
+          imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
+          priceLabel={formatMoney(
+            auction.isEnded ? frozenCents : auction.currentBidCents,
+          )}
+          estimateLabel={estimate((auction.isEnded ? frozenCents : auction.currentBidCents) / 100)}
+          timerLabel={auction.isEnded ? "Ended" : auction.countdown}
+          statusLabel={
+            showEnded || auction.isEnded
+              ? auction.hasWinner
+                ? "SOLD ITEM"
+                : "ENDED ITEM"
+              : auction.pinnedItemId
+                ? "PINNED ITEM"
+                : "UP NEXT"
+          }
+          conditionLabel={
+            pinnedShowItem?.description
+              ? pinnedShowItem.description.split(/[.—]/)[0].trim()
+              : null
+          }
+          boosted={boosted}
+        />
+        <View>
           {auction.bidError ? (
             <Text accessibilityRole="alert" style={styles.bidBarError}>{auction.bidError}</Text>
           ) : null}
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", marginBottom: 4 }}><CurrencySelector dark /></View>
         <LiveBidBar
             state={
               !resolvedShowId
@@ -633,15 +646,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                       : auction.pinnedItemId
                         ? "live"
                         : "awaiting"
-            }
-            winningLine={
-              !showEnded &&
-              !auction.isEnded &&
-              auction.pinnedItemId &&
-              auction.hasWinner &&
-              winnerName
-                ? `${winnerName} is winning! ${formatMoney(auction.currentBidCents)}${estimate(auction.currentBidCents / 100) ? ` (${estimate(auction.currentBidCents / 100)} est.)` : ""}`
-                : null
             }
             bidLabel={`Bid ${formatMoney(auction.nextMinimumBidCents)}`}
           estimateLabel={estimate(auction.nextMinimumBidCents / 100)}
@@ -674,29 +678,10 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.liveBackground },
   video: { position: "absolute", width: "100%", height: "100%" },
-  videoFallback: {
-    flex: 1,
-    alignItems: "stretch",
-    justifyContent: "flex-start",
-    backgroundColor: colors.liveBackground,
-  },
-  fallbackText: {
-    color: colors.liveText,
-    fontSize: 12,
-    fontWeight: "700",
-    textAlign: "center",
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
-  },
-  topLeft: {
-    position: "absolute",
-    top: spacing.md,
-    left: spacing.md,
-    right: 132,
-    gap: 6,
-    zIndex: 20,
-  },
-  topLeftFeed: { left: 56 },
+  videoFallback: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.liveBackground },
+  fallbackText: { position: "absolute", top: 210, left: 24, right: 76, color: colors.liveText, fontSize: 12, fontWeight: "700", textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 4 },
+  topLeft: { position: "absolute", top: 52, left: 12, right: 150, gap: 6, zIndex: 20 },
+  topLeftFeed: { top: 52, left: 12 },
   sellerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   sellerAvatar: {
     width: 36,
@@ -708,8 +693,8 @@ const styles = StyleSheet.create({
   },
   sellerAvatarText: { color: colors.onYellow, fontWeight: "700", fontSize: 12 },
   sellerInfo: { flexShrink: 1, minWidth: 0 },
-  sellerName: { color: colors.liveText, fontWeight: "700", fontSize: 12 },
-  showTitle: { color: colors.liveMuted, fontWeight: "700", fontSize: 11 },
+  sellerName: { color: colors.liveText, fontWeight: "800", fontSize: 14, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
+  showTitle: { color: "rgba(255,255,255,.85)", fontWeight: "600", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 5 },
   livePill: {
     backgroundColor: colors.live,
     borderRadius: radii.pill,
@@ -738,14 +723,7 @@ const styles = StyleSheet.create({
   historyLine: { color: colors.liveText, fontSize: 11, fontWeight: "700" },
   bidBarError: { color: "#fca5a5", fontSize: 11, fontWeight: "700", textAlign: "center", paddingBottom: 4 },
   bidError: { color: "#fca5a5", fontWeight: "700", fontSize: 12 },
-  chatWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 150,
-    zIndex: 15,
-  },
+  chatWrap: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 15 },
   pinnedWrap: {
     position: "absolute",
     left: 0,
@@ -754,14 +732,7 @@ const styles = StyleSheet.create({
     bottom: 150,
     zIndex: 16,
   },
-  railWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 150,
-    zIndex: 20,
-  },
+  railWrap: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 20 },
   shopSheet: {
     position: "absolute",
     left: 0,
@@ -816,18 +787,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   pinButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 12 },
-  bottomStack: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 40,
-    backgroundColor: "rgba(8,8,10,.96)",
-    borderTopWidth: 1,
-    borderTopColor: colors.liveBorder,
-    paddingBottom: spacing.md,
-    gap: spacing.sm,
-  },
+  bottomStack: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 40, paddingHorizontal: 14, paddingBottom: 18, gap: 9, backgroundColor: "transparent" },
   swipeTrack: {
     alignSelf: "center",
     width: "92%",
@@ -856,14 +816,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     fontSize: 12,
   },
-  streamControls: {
-    position: "absolute",
-    top: 118,
-    left: spacing.md,
-    zIndex: 25,
-    gap: 8,
-    maxWidth: 230,
+  streamControls: { position: "absolute", bottom: 258, left: spacing.md, right: 76, zIndex: 25, gap: 8, maxWidth: 320, backgroundColor: "rgba(8,8,10,.72)", borderWidth: 1, borderColor: colors.liveBorder, borderRadius: radii.md, padding: 8 },
+  compactControls: { position: "absolute", top: 204, left: spacing.md, zIndex: 25, flexDirection: "row", alignItems: "center", gap: 6 },
+  iconButton: {
+    width: 36, height: 36, borderRadius: 18,
+    backgroundColor: "rgba(8,8,10,.72)",
+    borderWidth: 1, borderColor: colors.liveBorder,
+    alignItems: "center", justifyContent: "center",
   },
+  iconText: { fontSize: 15 },
+  compactStart: {
+    minHeight: 36, borderRadius: radii.pill, backgroundColor: colors.live,
+    alignItems: "center", justifyContent: "center", paddingHorizontal: 12,
+  },
+  compactStartText: { color: colors.onAccent, fontWeight: "700", fontSize: 11 },
+  compactLive: { color: "#4ade80", fontWeight: "700", fontSize: 11 }, 
   streamStatus: {
     color: colors.liveText,
     fontWeight: "700",
@@ -887,7 +854,7 @@ const styles = StyleSheet.create({
   streamButtonText: { color: colors.liveText, fontWeight: "700", fontSize: 12 },
   pressed: { opacity: 0.72 },
   chipRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
-  bidBarPad: { paddingHorizontal: spacing.md },
+  currencyRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: -4 },
   loadingNote: {
     color: colors.liveMuted,
     fontWeight: "700",

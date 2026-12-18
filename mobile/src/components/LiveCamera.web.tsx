@@ -25,6 +25,12 @@ type Props = {
    * overlaid on the stage, so the component is exactly this tall —
    * in feed mode nothing is pushed below the fold. */
   height?: number;
+  /** Seller camera SETUP (Product/My camera toggle, Allow camera &
+   * go live, Preview only) is shown only while this is true: host
+   * only, before the show goes live. During the live auction the
+   * host gets compact icon controls only, and buyers never see any
+   * camera tiles/options. */
+  setupMode?: boolean;
 };
 
 type HostState = "off" | "starting" | "preview" | "connecting" | "live" | "error";
@@ -109,7 +115,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
  * when there is truly no track, and offers tap-to-unmute when the
  * browser blocks audio autoplay.
  */
-export function LiveCamera({ showId, authToken, isHost, fallback, height = 520 }: Props) {
+export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, setupMode = false }: Props) {
   const [mode, setMode] = useState<"product" | "camera">(isHost ? "product" : "camera");
   const [hostState, setHostState] = useState<HostState>("off");
   const [status, setStatus] = useState("");
@@ -205,8 +211,8 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520 }
   }, [attachLocalPreview, hostState, isHost, mode]);
 
   useEffect(() => {
-    if (!isHost && hasRemoteVideo && mode === "camera") attachRemoteVideo();
-  }, [attachRemoteVideo, hasRemoteVideo, isHost, mode]);
+    if (!isHost && hasRemoteVideo) attachRemoteVideo();
+  }, [attachRemoteVideo, hasRemoteVideo, isHost]);
 
   const refreshCameraCount = useCallback(async () => {
     try {
@@ -575,7 +581,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520 }
 
   const showHostVideo =
     isHost && mode === "camera" && hostState !== "off" && hostState !== "starting";
-  const showVideo = mode === "camera" && (isHost ? showHostVideo : hasRemoteVideo);
+  const showVideo = isHost ? showHostVideo : hasRemoteVideo;
   const busy = hostState === "starting" || hostState === "connecting";
 
   const videoElement = createElement("video", {
@@ -606,8 +612,49 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520 }
       {videoElement}
       {!isHost ? audioElement : null}
 
-      {isHost ? (
-        <View style={styles.overlayPanel}>
+      {isHost && !setupMode ? (
+        /* During live: compact icon controls only — no toggle panel
+           over the stage. Small start pill if camera never started. */
+        <View style={styles.compactControls}>
+          {hostState === "off" || hostState === "error" ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Allow camera and go live to buyers"
+              onPress={() => void allowCameraAndGoLive()}
+              style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}
+            >
+              <Text style={styles.compactStartText}>📷 Go live</Text>
+            </Pressable>
+          ) : (
+            <>
+              {micAvailable ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={micOn ? "Mute microphone" : "Unmute microphone"} onPress={() => void toggleMic()} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                  <Text style={styles.iconText}>{micOn ? "🎤" : "🔇"}</Text>
+                </Pressable>
+              ) : null}
+              <Pressable accessibilityRole="button" accessibilityLabel={camOn ? "Pause camera" : "Resume camera"} onPress={() => void toggleCam()} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                <Text style={styles.iconText}>{camOn ? "📷" : "🚫"}</Text>
+              </Pressable>
+              {cameraCount > 1 ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" onPress={() => void switchCamera()} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                  <Text style={styles.iconText}>🔄</Text>
+                </Pressable>
+              ) : null}
+              <Pressable accessibilityRole="button" accessibilityLabel="Stop camera" onPress={() => void stopCamera()} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+                <Text style={styles.iconText}>⏹</Text>
+              </Pressable>
+            </>
+          )}
+          {hostState === "live" && camOn ? (
+            <Text style={styles.compactLive}>● Live</Text>
+          ) : busy ? (
+            <Text style={styles.compactStatus}>{hostState === "starting" ? "Permission…" : "Publishing…"}</Text>
+          ) : status && (hostState === "error" || hostState === "preview") ? (
+            <Text numberOfLines={2} style={styles.compactStatus}>{status}</Text>
+          ) : null}
+        </View>
+      ) : isHost ? (
+        <View style={styles.setupPanel}>
           <View style={styles.toggleRow} accessibilityRole="tablist">
             {(
               [
@@ -726,64 +773,18 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520 }
           </View>
         </View>
       ) : (
-        <View style={styles.overlayPanel}>
-          <View style={styles.toggleRow} accessibilityRole="tablist">
-            {(
-              [
-                ["product", "Product image"],
-                ["camera", "Seller camera"],
-              ] as const
-            ).map(([key, label]) => {
-              const selected = mode === key;
-              return (
-                <Pressable
-                  key={key}
-                  accessibilityRole="tab"
-                  accessibilityLabel={label}
-                  accessibilityState={{ selected }}
-                  onPress={() => setMode(key)}
-                  style={({ pressed }) => [
-                    styles.toggle,
-                    selected && styles.toggleSelected,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={[styles.toggleText, selected && styles.toggleTextSelected]}>
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          {viewerStatus ? (
-            <Text style={[styles.status, hasRemoteVideo && styles.statusLive]}>
-              {mode === "product" && hasRemoteVideo
-                ? "Seller camera is live — tap Seller camera to watch."
-                : viewerStatus}
-            </Text>
+        /* Buyer: no camera tiles/options ever. Only a small chip
+           when action is needed (unmute / reconnect / camera off). */
+        <View style={styles.buyerChipWrap} pointerEvents="box-none">
+          {audioBlocked ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Unmute seller audio" onPress={() => void unmuteAudio()} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
+              <Text style={styles.compactStartText}>🔊 Tap to unmute</Text>
+            </Pressable>
+          ) : !hasRemoteVideo ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => setViewerRetry((value) => value + 1)} style={({ pressed }) => [styles.buyerChip, pressed && styles.pressed]}>
+              <Text style={styles.buyerChipText}>Seller camera off · ↻</Text>
+            </Pressable>
           ) : null}
-          <View style={styles.controls}>
-            {audioBlocked ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Unmute seller audio"
-                onPress={() => void unmuteAudio()}
-                style={({ pressed }) => [styles.liveButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.liveButtonText}>🔊 Tap to unmute</Text>
-              </Pressable>
-            ) : null}
-            {!hasRemoteVideo ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Reconnect seller video"
-                onPress={() => setViewerRetry((value) => value + 1)}
-                style={({ pressed }) => [styles.controlButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.controlText}>Reconnect video</Text>
-              </Pressable>
-            ) : null}
-          </View>
         </View>
       )}
     </View>
@@ -798,12 +799,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.liveBackground,
   },
   fallbackFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
-  overlayPanel: {
+  setupPanel: {
     position: "absolute",
-    top: 148,
+    bottom: 258,
     left: spacing.md,
     right: 76,
-    maxWidth: 300,
+    maxWidth: 320,
     zIndex: 30,
     gap: 6,
     backgroundColor: "rgba(8,8,10,.72)",
@@ -812,6 +813,41 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     padding: 8,
   },
+  compactControls: {
+    position: "absolute",
+    top: 204,
+    left: spacing.md,
+    zIndex: 30,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    maxWidth: 240,
+    flexWrap: "wrap",
+  },
+  iconButton: {
+    width: 36, height: 36, borderRadius: 18,
+    backgroundColor: "rgba(8,8,10,.72)",
+    borderWidth: 1, borderColor: colors.liveBorder,
+    alignItems: "center", justifyContent: "center",
+  },
+  iconText: { fontSize: 15 },
+  compactStart: {
+    minHeight: 36, borderRadius: radii.pill,
+    backgroundColor: colors.live,
+    alignItems: "center", justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  compactStartText: { color: colors.onAccent, fontWeight: "700", fontSize: 11 },
+  compactLive: { color: "#4ade80", fontWeight: "700", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
+  compactStatus: { color: colors.liveText, fontWeight: "700", fontSize: 10, lineHeight: 14, maxWidth: 190, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
+  buyerChipWrap: { position: "absolute", top: 204, left: spacing.md, zIndex: 30 },
+  buyerChip: {
+    minHeight: 32, borderRadius: radii.pill,
+    backgroundColor: "rgba(8,8,10,.66)",
+    borderWidth: 1, borderColor: colors.liveBorder,
+    alignItems: "center", justifyContent: "center", paddingHorizontal: 10,
+  },
+  buyerChipText: { color: colors.liveMuted, fontWeight: "700", fontSize: 10 },
   toggleRow: {
     flexDirection: "row",
     backgroundColor: colors.liveSurface,

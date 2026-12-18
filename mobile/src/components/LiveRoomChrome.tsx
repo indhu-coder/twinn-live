@@ -38,6 +38,8 @@ type RailProps = {
   shopCount?: number;
   shopThumbUrl?: string | null;
   shopThumbTitle?: string;
+  /** Real share count badge; omitted when unknown (never faked). */
+  shareCount?: number;
 };
 
 /** Right rail, top to bottom: More, Clip, Boost, Share, Wallet,
@@ -55,18 +57,19 @@ export function LiveActionRail({
   shopCount,
   shopThumbUrl,
   shopThumbTitle = "Shop",
+  shareCount,
 }: RailProps) {
   const actions = [
-    { key: "more", icon: "•••", label: "More", onPress: onMore },
-    { key: "clip", icon: "✂️", label: "Clip", onPress: onClip },
+    { key: "more", icon: "···", label: "More", onPress: onMore },
+    { key: "clip", icon: "🎬", label: "Clip", onPress: onClip },
     {
       key: "boost",
-      icon: "🚀",
+      icon: "⬆",
       label: boostCount > 0 ? `Boost ${boostCount}` : "Boost",
       onPress: onBoost,
     },
-    { key: "share", icon: "↗️", label: "Share", onPress: onShare },
-    { key: "wallet", icon: "👛", label: "Wallet", onPress: onWallet },
+    { key: "share", icon: "⇪", label: "Share", onPress: onShare },
+    { key: "wallet", icon: "▭", label: "Wallet", onPress: onWallet },
   ] as const;
   return (
     <View style={styles.rail} pointerEvents="box-none">
@@ -83,6 +86,11 @@ export function LiveActionRail({
           ]}
         >
           <Text style={styles.railIcon}>{action.icon}</Text>
+          {action.key === "share" && shareCount != null && shareCount > 0 ? (
+            <View style={styles.railBadge}>
+              <Text style={styles.railBadgeText}>{shareCount}</Text>
+            </View>
+          ) : null}
           <Text style={styles.railLabel}>{action.label}</Text>
         </Pressable>
       ))}
@@ -93,7 +101,7 @@ export function LiveActionRail({
         style={({ pressed }) => [styles.shopRailButton, pressed && styles.pressed]}
       >
         <View style={styles.shopThumb}>
-          <ItemImage imageUrl={shopThumbUrl} title={shopThumbTitle} height={40} />
+          <ItemImage imageUrl={shopThumbUrl} title={shopThumbTitle} height={44} />
         </View>
         {shopCount != null && shopCount > 0 ? (
           <View style={styles.shopBadge}>
@@ -181,14 +189,18 @@ export function GiveawayPill({
         onPress={() => setOpen(true)}
         style={({ pressed }) => [styles.giveawayPill, pressed && styles.pressed]}
       >
-        <Text style={styles.giveawayPillText}>🎁 Giveaway</Text>
-        <Text style={styles.giveawaySub}>
-          {lastGiveaway
-            ? "Awarded in this show"
-            : entriesCount != null
-              ? `${entriesCount} ${entriesCount === 1 ? "entry" : "entries"} in the room`
-              : "Free item for a viewer"}
+        <Text numberOfLines={1} style={styles.giveawayPillText}>
+          Giveaway{lastGiveaway ? " ✓" : ""}
         </Text>
+        <View style={styles.giveawayEntriesRow}>
+          <Text style={styles.giveawayGift}>🎁</Text>
+          <View>
+            <Text style={styles.giveawayCount}>
+              {entriesCount != null ? entriesCount : "—"}
+            </Text>
+            <Text style={styles.giveawaySub}>Entries</Text>
+          </View>
+        </View>
       </Pressable>
       {open ? (
         <View style={styles.sheetWrap}>
@@ -273,18 +285,24 @@ export function LiveChatOverlay({ chat }: { chat: ChatMessage[] }) {
         {chat.length === 0 ? (
           <Text style={styles.chatText}>Welcome to the room — say hello 👋</Text>
         ) : null}
-        {chat.slice(-30).map((message) =>
+        {chat
+          .filter((message, index, all) =>
+            !message.system ||
+            !all.slice(index + 1).some((m) => m.system && m.text === message.text),
+          )
+          .slice(-30)
+          .map((message) =>
           message.system ? (
             <Text key={message.id} style={styles.systemText}>
               {message.text}
             </Text>
           ) : (
             <View key={message.id} style={styles.chatRow}>
-              <Avatar name={message.name} avatarUrl={message.avatarUrl} size={22} />
-              <Text style={styles.chatText}>
-                <Text style={styles.chatName}>{message.name} </Text>
-                {message.text}
-              </Text>
+              <Avatar name={message.name} avatarUrl={message.avatarUrl} size={34} />
+              <View style={styles.chatBubbleText}>
+                <Text numberOfLines={1} style={styles.chatName}>{message.name}</Text>
+                <Text style={styles.chatText}>{message.text}</Text>
+              </View>
             </View>
           ),
         )}
@@ -349,7 +367,7 @@ export function LiveChatComposer({
           onPress={sendHeart}
           style={({ pressed }) => [styles.heartCircle, pressed && styles.pressed]}
         >
-          <Text style={styles.heartIcon}>💛</Text>
+          <Text style={styles.heartIcon}>♥</Text>
           {likeCount > 0 ? (
             <Text style={styles.heartCount}>{likeCount}</Text>
           ) : null}
@@ -384,25 +402,32 @@ export function PinnedProductOverlay({
   return (
     <View style={[styles.pinnedCard, boosted && styles.pinnedCardBoosted]}>
       <View style={styles.pinnedThumb}>
-        <ItemImage imageUrl={imageUrl} title={title} height={52} />
+        <ItemImage imageUrl={imageUrl} title={title} height={56} />
       </View>
       <View style={styles.pinnedInfo}>
-        <Text style={styles.pinnedStatus}>{statusLabel}</Text>
+        {statusLabel !== "PINNED ITEM" ? (
+          <Text style={styles.pinnedStatus}>{statusLabel}</Text>
+        ) : null}
         <Text numberOfLines={1} style={styles.pinnedTitle}>
           {title}
         </Text>
-        <Text numberOfLines={1} style={styles.pinnedMeta}>
-          {conditionLabel ? `${conditionLabel} · ` : ""}+ shipping + taxes
-        </Text>
+        {conditionLabel ? (
+          <Text numberOfLines={1} style={styles.pinnedCondition}>
+            {conditionLabel}
+          </Text>
+        ) : null}
+        <View style={styles.shippingChip}>
+          <Text style={styles.shippingChipText}>+ shipping + taxes</Text>
+        </View>
       </View>
       <View style={styles.pinnedRight}>
         <Text style={styles.pinnedPrice}>{priceLabel}</Text>
         {estimateLabel ? (
           <Text numberOfLines={1} style={styles.estimateText}>
-            {estimateLabel} est.
+            est. {estimateLabel}
           </Text>
         ) : null}
-        <Text style={styles.pinnedMeta}>est. · {timerLabel}</Text>
+        <Text style={styles.pinnedTimer}>{timerLabel}</Text>
       </View>
     </View>
   );
@@ -472,7 +497,16 @@ export function WatchToEarnChip() {
     .padStart(2, "0")}`;
   return (
     <View style={styles.watchChip}>
-      <Text style={styles.watchChipText}>◷ Watch to earn · {label}</Text>
+      <View style={styles.watchCoin}>
+        <Text style={styles.watchCoinText}>◉</Text>
+      </View>
+      <Text style={styles.watchChipText}>Watch to earn</Text>
+      <Text style={styles.watchTimer}>{label}</Text>
+      <View style={styles.watchProgressTrack}>
+        <View
+          style={[styles.watchProgressFill, { width: `${((seconds % 60) / 60) * 100}%` }]}
+        />
+      </View>
     </View>
   );
 }
@@ -500,10 +534,15 @@ export function ViewerCountPill({
         pressed && styles.pressed,
       ]}
     >
+      <View style={styles.viewerLiveIcon}>
+        <Text style={styles.viewerLiveIconText}>((•))</Text>
+      </View>
       <Text style={styles.viewerPillText}>
-        {live ? "● " : ""}
-        {count != null ? count : live ? "Live" : "—"} ▾
+        {count != null ? count : live ? "Live" : "—"}
       </Text>
+      <View style={styles.viewerChevron}>
+        <Text style={styles.viewerChevronText}>⌄</Text>
+      </View>
     </Pressable>
   );
 }
@@ -566,6 +605,24 @@ export function WonOverlay({
   );
 }
 
+/** Winning line above the pinned row: avatar + name + yellow word. */
+export function WinningLine({
+  name,
+  avatarUrl,
+}: {
+  name: string;
+  avatarUrl?: string | null;
+}) {
+  return (
+    <View style={styles.winningRow}>
+      <Avatar name={name} avatarUrl={avatarUrl} size={20} />
+      <Text numberOfLines={1} style={styles.winningLine}>
+        {name} is <Text style={styles.winningWord}>winning!</Text>
+      </Text>
+    </View>
+  );
+}
+
 export type LiveBidBarState =
   | "loading"
   | "host"
@@ -582,6 +639,8 @@ export type LiveBidBarState =
 export function LiveBidBar({
   state,
   winningLine,
+  winningName,
+  winningAvatarUrl,
   bidLabel,
   estimateLabel,
   endedLabel,
@@ -590,6 +649,8 @@ export function LiveBidBar({
 }: {
   state: LiveBidBarState;
   winningLine?: string | null;
+  winningName?: string | null;
+  winningAvatarUrl?: string | null;
   bidLabel: string;
   estimateLabel?: string | null;
   endedLabel: string;
@@ -598,7 +659,14 @@ export function LiveBidBar({
 }) {
   return (
     <View style={styles.bidBarWrap}>
-      {winningLine ? (
+      {winningName ? (
+        <View style={styles.winningRow}>
+          <Avatar name={winningName} avatarUrl={winningAvatarUrl} size={20} />
+          <Text numberOfLines={1} style={styles.winningLine}>
+            {winningName} is <Text style={styles.winningWord}>winning!</Text>
+          </Text>
+        </View>
+      ) : winningLine ? (
         <Text numberOfLines={1} style={styles.winningLine}>
           {winningLine}
         </Text>
@@ -634,11 +702,11 @@ export function LiveBidBar({
             style={({ pressed }) => [styles.bigBidButton, pressed && styles.pressed]}
           >
             <Text numberOfLines={1} style={styles.bigBidText}>
-              {bidLabel} »
+              {bidLabel} <Text style={styles.bigBidArrows}>»</Text>
             </Text>
             {estimateLabel ? (
               <Text numberOfLines={1} style={styles.bidEstimate}>
-                {estimateLabel} est. · settles in ₹
+                est. {estimateLabel} · settles in ₹
               </Text>
             ) : null}
           </Pressable>
@@ -661,17 +729,10 @@ export function LiveBottomGradient() {
 }
 
 const styles = StyleSheet.create({
-  estimateText: { color: colors.liveMuted, fontSize: 10, lineHeight: 13 },
+  estimateText: { color: "rgba(255,255,255,.72)", fontSize: 11, lineHeight: 14, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   bidEstimate: { color: colors.onYellow, fontSize: 10, lineHeight: 12, opacity: 0.75 },
   pressed: { opacity: 0.72 },
-  rail: {
-    position: "absolute",
-    right: spacing.sm + 2,
-    bottom: 84,
-    alignItems: "center",
-    gap: 6,
-    zIndex: 20,
-  },
+  rail: { position: "absolute", right: 8, bottom: 196, width: 56, alignItems: "center", gap: 13, zIndex: 20 },
   heartWrap: { alignItems: "center", justifyContent: "center" },
   heartLayer: {
     position: "absolute",
@@ -682,21 +743,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     zIndex: 30,
   },
-  heartCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.brandYellow,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  heartCount: {
-    color: colors.onYellow,
-    fontSize: 10,
-    fontWeight: "700",
-    lineHeight: 12,
-    marginTop: -4,
-  },
+  heartCircle: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.55)", alignItems: "center", justifyContent: "center" },
+  heartCount: { color: colors.heartYellow, fontSize: 9, fontWeight: "700", lineHeight: 10, marginTop: -5 },
   floatingHeart: { position: "absolute", bottom: 0, fontSize: 18 },
   heartButton: {
     width: 44,
@@ -709,48 +757,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingVertical: 4,
   },
-  heartIcon: { fontSize: 16, lineHeight: 26 },
-  railButton: {
-    width: 44,
-    minHeight: 42,
-    borderRadius: 22,
-    backgroundColor: colors.liveOverlay,
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 4,
-  },
-  railButtonBoosted: { borderColor: colors.heartYellow, borderWidth: 2 },
-  railIcon: { fontSize: 15, lineHeight: 24 },
-  railLabel: {
-    color: colors.liveText,
-    fontSize: 10,
-    fontWeight: "700",
-    lineHeight: 12,
-  },
-  giveawayPill: {
-    position: "absolute",
-    top: 56,
-    right: spacing.md,
-    minHeight: 38,
-    borderRadius: radii.pill,
-    backgroundColor: "rgba(0,0,0,.78)",
-    borderWidth: 1,
-    borderColor: "rgba(255,212,0,.55)",
-    shadowColor: "#000000",
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 6,
-    alignItems: "flex-end",
-    justifyContent: "center",
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
-    zIndex: 20,
-  },
-  giveawayPillText: { color: colors.heartYellow, fontSize: 12, fontWeight: "700" },
-  giveawaySub: { color: colors.liveMuted, fontSize: 10, fontWeight: "700" },
+  heartIcon: { color: colors.heartYellow, fontSize: 22, lineHeight: 26, textShadowColor: "rgba(0,0,0,.6)", textShadowRadius: 3 },
+  railButton: { width: 52, minHeight: 44, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
+  railButtonBoosted: { opacity: 1 },
+  railIcon: { color: colors.liveText, fontSize: 23, lineHeight: 27, fontWeight: "300", textShadowColor: "rgba(0,0,0,.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  railLabel: { color: colors.liveText, fontSize: 10, fontWeight: "600", lineHeight: 13, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  railBadge: { position: "absolute", top: -2, right: 2, minWidth: 20, height: 17, borderRadius: 9, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", paddingHorizontal: 4, zIndex: 2 },
+  railBadgeText: { color: "#111111", fontSize: 10, fontWeight: "800" },
+  giveawayPill: { position: "absolute", top: 108, right: 0, width: 122, borderTopLeftRadius: 14, borderBottomLeftRadius: 14, backgroundColor: "rgba(18,18,20,.58)", paddingLeft: 14, paddingRight: 10, paddingVertical: 10, zIndex: 20 },
+  giveawayPillText: { color: colors.liveText, fontSize: 15, fontWeight: "800", textShadowColor: "rgba(0,0,0,.7)", textShadowRadius: 3 },
+  giveawaySub: { color: "rgba(255,255,255,.78)", fontSize: 10, lineHeight: 12 },
+  giveawayEntriesRow: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 3 },
+  giveawayGift: { fontSize: 19 },
+  giveawayCount: { color: colors.liveText, fontSize: 15, fontWeight: "800", lineHeight: 17 },
   sheetWrap: {
     position: "absolute",
     left: 0,
@@ -799,29 +818,15 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sheetCloseText: { color: colors.liveText, fontWeight: "700" },
-  chatOverlay: {
-    position: "absolute",
-    left: spacing.md,
-    bottom: 118,
-    width: "56%",
-    maxWidth: 232,
-    zIndex: 15,
-  },
-  chatScroll: { maxHeight: 132 },
-  chatContent: { gap: 6, paddingVertical: 2 },
+  chatOverlay: { position: "absolute", left: 12, bottom: 252, width: "72%", maxWidth: 300, zIndex: 15 },
+  chatScroll: { maxHeight: 188 },
+  chatContent: { gap: 11, paddingVertical: 2 },
   // Transparent chat (user request): no bubble/yellow background at
   // all — white text with a soft shadow straight over the stage,
   // avatar + name + message inline like the reference.
-  chatText: {
-    color: colors.liveText,
-    fontSize: 12,
-    lineHeight: 17,
-    flexShrink: 1,
-    textShadowColor: "rgba(0,0,0,.85)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
-  },
-  chatName: { color: colors.heartYellow, fontWeight: "700" },
+  chatText: { color: colors.liveText, fontSize: 13, fontWeight: "700", lineHeight: 17, flexShrink: 1, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  chatName: { color: "rgba(255,255,255,.66)", fontSize: 11, lineHeight: 14, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  chatBubbleText: { flexShrink: 1, minWidth: 0 },
   systemText: {
     color: colors.heartYellow,
     fontSize: 11,
@@ -831,98 +836,33 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
-  composer: {
-    flexDirection: "row",
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    backgroundColor: colors.liveBackground,
-  },
-  composerInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 40,
-    borderRadius: radii.pill,
-    paddingHorizontal: 13,
-    color: colors.liveText,
-    backgroundColor: colors.liveSurface,
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    fontSize: 12,
-  },
-  composerSend: {
-    minWidth: 60,
-    minHeight: 40,
-    borderRadius: radii.pill,
-    backgroundColor: colors.yellow,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.md,
-  },
+  composer: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "transparent" },
+  composerInput: { flex: 1, minWidth: 0, height: 44, borderRadius: radii.pill, paddingHorizontal: 16, color: colors.liveText, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.52)", fontSize: 13 },
+  composerSend: { minWidth: 56, height: 44, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   composerSendText: { color: colors.onYellow, fontWeight: "700" },
-  pinnedCard: {
-    position: "absolute",
-    left: spacing.md,
-    right: 64,
-    bottom: spacing.md,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm + 2,
-    backgroundColor: colors.liveOverlay,
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    borderRadius: radii.lg,
-    padding: spacing.sm,
-    zIndex: 16,
-  },
-  pinnedCardBoosted: { borderColor: colors.heartYellow, borderWidth: 2 },
-  pinnedThumb: { width: 42, height: 42, borderRadius: radii.md, overflow: "hidden" },
-  pinnedInfo: { flex: 1, minWidth: 0, gap: 1 },
+  pinnedCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: "transparent", zIndex: 16 },
+  pinnedCardBoosted: { opacity: 1 },
+  pinnedThumb: { width: 56, height: 56, borderRadius: 10, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,.35)" },
+  pinnedInfo: { flex: 1, minWidth: 0, gap: 2 },
   pinnedStatus: {
     color: colors.heartYellow,
     fontSize: 10,
     fontWeight: "700",
     letterSpacing: 1.2,
   },
-  pinnedTitle: { color: colors.liveText, fontSize: 12, fontWeight: "700" },
-  pinnedPrice: { color: colors.liveMuted, fontSize: 11, fontWeight: "700" },
-  gradient: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 170,
-    zIndex: 5,
-  },
+  pinnedTitle: { color: colors.liveText, fontSize: 14, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  pinnedPrice: { color: colors.liveText, fontSize: 16, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  pinnedCondition: { color: "rgba(255,255,255,.88)", fontSize: 12, lineHeight: 15, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  shippingChip: { alignSelf: "flex-start", backgroundColor: "rgba(30,30,32,.55)", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 3, marginTop: 2 },
+  shippingChipText: { color: colors.liveText, fontSize: 10, fontWeight: "600" },
+  pinnedTimer: { color: "#ff3b30", fontSize: 13, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  gradient: { position: "absolute", left: 0, right: 0, bottom: 0, height: 340, zIndex: 5 },
   gradientBand: { flex: 1, backgroundColor: "#000000" },
-  shopRailButton: {
-    width: 44,
-    minHeight: 48,
-    borderRadius: radii.md,
-    backgroundColor: colors.liveOverlay,
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 4,
-    gap: 2,
-  },
-  shopThumb: { width: 30, height: 26, borderRadius: radii.sm, overflow: "hidden" },
-  shopBadge: {
-    position: "absolute",
-    top: 2,
-    right: 2,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: colors.live,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 4,
-    zIndex: 2,
-  },
-  shopBadgeText: { color: colors.onAccent, fontSize: 10, fontWeight: "700" },
-  chatRow: { flexDirection: "row", alignItems: "flex-start", gap: 6, maxWidth: "100%" },
+  shopRailButton: { width: 52, alignItems: "center", backgroundColor: "transparent", gap: 3 },
+  shopThumb: { width: 44, height: 44, borderRadius: 9, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,.85)" },
+  shopBadge: { position: "absolute", top: -6, right: 0, minWidth: 22, height: 18, borderRadius: 9, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", paddingHorizontal: 5, zIndex: 2 },
+  shopBadgeText: { color: "#111111", fontSize: 10, fontWeight: "800" },
+  chatRow: { flexDirection: "row", alignItems: "flex-start", gap: 9, maxWidth: "100%" },
   chatAvatar: {
     width: 22,
     height: 22,
@@ -934,41 +874,24 @@ const styles = StyleSheet.create({
   chatAvatarText: { color: colors.onAccent, fontSize: 11, fontWeight: "700" },
   pinnedRight: { alignItems: "flex-end", gap: 1 },
   pinnedMeta: { color: colors.liveMuted, fontSize: 11, fontWeight: "700" },
-  followPill: {
-    minHeight: 36,
-    borderRadius: radii.pill,
-    backgroundColor: colors.brandYellow,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 14,
-  },
+  followPill: { minHeight: 34, borderRadius: radii.pill, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center", paddingHorizontal: 17 },
   followPillActive: { backgroundColor: colors.liveOverlay, borderWidth: 1, borderColor: colors.brandYellow },
-  followText: { color: colors.onYellow, fontSize: 11, fontWeight: "700" },
+  followText: { color: colors.onYellow, fontSize: 12, fontWeight: "800" },
   followTextActive: { color: colors.brandYellow },
-  watchChip: {
-    alignSelf: "flex-start",
-    backgroundColor: colors.liveOverlay,
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    borderRadius: radii.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-  watchChipText: { color: colors.liveText, fontSize: 11, fontWeight: "700" },
-  viewerPill: {
-    position: "absolute",
-    top: spacing.md,
-    right: spacing.md,
-    minHeight: 40,
-    borderRadius: radii.pill,
-    backgroundColor: colors.live,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 12,
-    zIndex: 21,
-  },
-  viewerPillIdle: { backgroundColor: colors.liveOverlay, borderWidth: 1, borderColor: colors.liveBorder },
-  viewerPillText: { color: colors.onAccent, fontSize: 11, fontWeight: "700" },
+  watchChip: { alignSelf: "flex-start", width: 118, backgroundColor: "rgba(18,18,20,.58)", borderRadius: 14, paddingHorizontal: 12, paddingTop: 16, paddingBottom: 10, marginTop: 14 },
+  watchChipText: { color: colors.liveText, fontSize: 12, fontWeight: "800" },
+  watchCoin: { position: "absolute", top: -14, alignSelf: "center", width: 30, height: 30, borderRadius: 15, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "rgba(255,255,255,.85)" },
+  watchCoinText: { color: "#ffffff", fontSize: 15, fontWeight: "800" },
+  watchTimer: { color: "rgba(255,255,255,.72)", fontSize: 11, textAlign: "center", marginTop: 2 },
+  watchProgressTrack: { height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,.28)", marginTop: 7, overflow: "hidden" },
+  watchProgressFill: { height: 4, borderRadius: 2, backgroundColor: colors.brandYellow },
+  viewerPill: { position: "absolute", top: 52, right: 12, flexDirection: "row", alignItems: "center", gap: 7, minHeight: 38, borderRadius: radii.pill, backgroundColor: "rgba(18,18,20,.52)", paddingLeft: 3, paddingRight: 3, zIndex: 21 },
+  viewerPillIdle: { opacity: 0.85 },
+  viewerPillText: { color: colors.liveText, fontSize: 14, fontWeight: "800", textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 4 },
+  viewerLiveIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.live, alignItems: "center", justifyContent: "center" },
+  viewerLiveIconText: { color: "#ffffff", fontSize: 9, fontWeight: "800" },
+  viewerChevron: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(18,18,20,.52)", alignItems: "center", justifyContent: "center" },
+  viewerChevronText: { color: "#ffffff", fontSize: 19, lineHeight: 21 },
   wonWrap: {
     position: "absolute",
     left: 0,
@@ -1008,45 +931,17 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   wonCloseText: { color: colors.liveText, fontSize: 12, fontWeight: "700" },
-  bidBarWrap: { gap: 6 },
-  winningLine: {
-    color: colors.brandYellow,
-    fontSize: 11,
-    fontWeight: "700",
-    textAlign: "center",
-  },
+  bidBarWrap: { gap: 8 },
+  winningLine: { color: colors.liveText, fontSize: 13, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  winningRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  winningWord: { color: colors.heartYellow },
   bidNote: { color: colors.liveMuted, fontWeight: "700", fontSize: 12, textAlign: "center", paddingVertical: 10 },
-  awaitingBar: {
-    minHeight: 46,
-    borderRadius: radii.pill,
-    backgroundColor: colors.liveSurface,
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.lg,
-  },
-  awaitingText: { color: colors.liveMuted, fontSize: 12, fontWeight: "700", textAlign: "center" },
-  bidRow: { flexDirection: "row", gap: spacing.sm },
-  customButton: {
-    minHeight: 46,
-    borderRadius: radii.pill,
-    backgroundColor: colors.liveSurface,
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.lg,
-  },
-  customButtonText: { color: colors.liveText, fontSize: 12, fontWeight: "700" },
-  bigBidButton: {
-    flex: 1,
-    minHeight: 46,
-    borderRadius: radii.pill,
-    backgroundColor: colors.yellow,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.lg,
-  },
-  bigBidText: { color: colors.onYellow, fontSize: 13, fontWeight: "700" },
+  awaitingBar: { minHeight: 52, borderRadius: radii.pill, backgroundColor: "rgba(90,90,92,.5)", alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.lg },
+  awaitingText: { color: colors.liveText, fontSize: 13, fontWeight: "700", textAlign: "center" },
+  bidRow: { flexDirection: "row", gap: 12 },
+  customButton: { flex: 0.86, height: 54, borderRadius: 27, backgroundColor: "rgba(105,105,108,.55)", alignItems: "center", justifyContent: "center" },
+  customButtonText: { color: colors.liveText, fontSize: 14, fontWeight: "700" },
+  bigBidButton: { flex: 1.28, height: 54, borderRadius: 27, backgroundColor: colors.yellow, borderWidth: 2, borderColor: "rgba(255,214,10,.95)", alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, shadowColor: "#000000", shadowOpacity: 0.35, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
+  bigBidText: { color: colors.onYellow, fontSize: 15, fontWeight: "800" },
+  bigBidArrows: { color: "rgba(17,17,17,.55)", fontSize: 16, fontWeight: "900" },
 });

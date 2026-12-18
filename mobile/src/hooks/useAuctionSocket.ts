@@ -129,11 +129,21 @@ export function useAuctionSocket(
   const [toastEvent, setToastEvent] = useState<{ message: string; key: number } | null>(null);
   const [lastGiveaway, setLastGiveaway] = useState<{ title: string; winnerId: string | null; at: number } | null>(null);
   const pinnedItemTitleRef = useRef<string | null>(null);
-  const pushSystemChat = (text: string) =>
-    setChat((existing) => [
-      ...existing.slice(-59),
-      { id: `system-${Date.now()}-${Math.random()}`, name: "System", text, system: true },
-    ]);
+  const systemChatKeysRef = useRef<Set<string>>(new Set());
+  const pushSystemChat = (text: string, dedupeKey?: string) => {
+    if (dedupeKey) {
+      if (systemChatKeysRef.current.has(dedupeKey)) return;
+      systemChatKeysRef.current.add(dedupeKey);
+    }
+    setChat((existing) =>
+      existing.some((m) => m.system && m.text === text)
+        ? existing
+        : [
+            ...existing.slice(-59),
+            { id: `system-${Date.now()}-${Math.random()}`, name: "System", text, system: true },
+          ],
+    );
+  };
   const pushToast = (message: string) =>
     setToastEvent({ message, key: Date.now() });
 
@@ -448,7 +458,7 @@ export function useAuctionSocket(
         setBidError(null);
         const title =
           typeof message.pinned_item === "string" ? message.pinned_item : "Item";
-        pushSystemChat(`${title} pinned — 60-second auction started. Timer never extends.`);
+        pushSystemChat(`${title} pinned — 60-second auction started. Timer never extends.`, `pinned-${String(message.pinned_item_id ?? title)}-${String(message.end_time_ms ?? "")}`);
         pushToast("Item pinned — buyers can see it now");
       }
       if (message.type === "AUCTION_ENDED") {
@@ -469,12 +479,14 @@ export function useAuctionSocket(
               : typeof message.frozen_price_cents === "number"
                 ? message.frozen_price_cents
                 : null;
+          // Single sold announcement: one chat line. Won overlay +
+          // pinned card are the primary visuals; no duplicate toast.
           pushSystemChat(
             winner && amount != null
               ? `Sold to ${winner} for ₹${(amount / 100).toLocaleString("en-IN")}`
               : "Auction ended",
+            `sold-${String(endedId ?? "current")}`,
           );
-          pushToast(winner ? `Sold to ${winner}` : "Auction ended");
         }
         if (isCurrentItem) {
           setEndTimeMs(
@@ -496,13 +508,14 @@ export function useAuctionSocket(
           setCountdown("00:00");
         }
         setSettlementEventSeq((seq) => seq + 1);
-        pushSystemChat("Show ended by the seller");
+        pushSystemChat("Show ended by the seller", "show-ended");
       }
       if (message.type === "DEMO_RESET") {
         // Seller refreshed the demo: drop any frozen/sold state so
         // the room shows the upcoming items again, and bump
         // the gallery-refresh sequence.
         resetEndedState();
+        systemChatKeysRef.current.clear();
         pinnedItemIdRef.current = null;
         setPinnedItem(null);
         setPinnedItemId(null);
@@ -528,8 +541,10 @@ export function useAuctionSocket(
             typeof message.winner_id === "string" ? message.winner_id : null,
           at: Date.now(),
         });
-        pushSystemChat(`🎁 Giveaway "${title}" awarded to a viewer!`);
-        pushToast("Giveaway awarded 🎁");
+        pushSystemChat(
+          `🎁 Giveaway "${title}" awarded to a viewer!`,
+          `giveaway-${title}-${String(message.winner_id ?? "")}-${String(message.id ?? message.giveaway_id ?? "")}`,
+        );
         setSettlementEventSeq((seq) => seq + 1);
       }
       if (message.type === "chat") {

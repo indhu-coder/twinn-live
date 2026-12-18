@@ -9,6 +9,8 @@ type Props = {
   title: string;
   style?: StyleProp<ViewStyle & ImageStyle>;
   height?: number;
+  /** Full-bleed stage image: square corners, edge to edge. */
+  square?: boolean;
 };
 
 /**
@@ -22,7 +24,7 @@ type Props = {
  * below means the image really is missing — never a false fallback.
  * The placeholder always shows the product title, never a blank box.
  */
-export function ItemImage({ imageUrl, title, style, height = 140 }: Props) {
+export function ItemImage({ imageUrl, title, style, height = 140, square = false }: Props) {
   const [failed, setFailed] = useState(false);
   const uri = imageUrl?.trim() ? imageUrl.trim() : null;
 
@@ -34,7 +36,7 @@ export function ItemImage({ imageUrl, title, style, height = 140 }: Props) {
     return (
       <View
         accessibilityLabel={`No image for ${title}`}
-        style={[styles.placeholder, { height }, style]}
+        style={[styles.placeholder, { height }, square && { borderRadius: 0, borderWidth: 0 }, style]}
       >
         <Text style={styles.placeholderMark}>SHOPON</Text>
         <Text numberOfLines={2} style={styles.placeholderTitle}>
@@ -58,7 +60,7 @@ export function ItemImage({ imageUrl, title, style, height = 140 }: Props) {
       height,
       objectFit: "cover",
       display: "block",
-      borderRadius: radii.md,
+      borderRadius: square ? 0 : radii.md,
       backgroundColor: colors.surfaceRaised,
     },
   });

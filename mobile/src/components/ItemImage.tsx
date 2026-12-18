@@ -9,13 +9,15 @@ type Props = {
   title: string;
   style?: StyleProp<ViewStyle & ImageStyle>;
   height?: number;
+  /** Full-bleed stage image: square corners, edge to edge. */
+  square?: boolean;
 };
 
 /**
  * Item photo with a graceful placeholder when the URL is empty or the
  * image fails to load, so gallery cards never show a broken image.
  */
-export function ItemImage({ imageUrl, title, style, height = 140 }: Props) {
+export function ItemImage({ imageUrl, title, style, height = 140, square = false }: Props) {
   const [failed, setFailed] = useState(false);
   const uri = imageUrl?.trim() ? imageUrl.trim() : null;
 
@@ -27,7 +29,7 @@ export function ItemImage({ imageUrl, title, style, height = 140 }: Props) {
     return (
       <View
         accessibilityLabel={`No image for ${title}`}
-        style={[styles.placeholder, { height }, style]}
+        style={[styles.placeholder, { height }, square && { borderRadius: 0, borderWidth: 0 }, style]}
       >
         <Text style={styles.placeholderMark}>SHOPON</Text>
         <Text numberOfLines={2} style={styles.placeholderTitle}>
@@ -45,7 +47,7 @@ export function ItemImage({ imageUrl, title, style, height = 140 }: Props) {
       resizeMode="cover"
       onLoad={() => setFailed(false)}
       onError={() => setFailed(true)}
-      style={[styles.image, { height }, style]}
+      style={[styles.image, { height }, square && { borderRadius: 0 }, style]}
     />
   );
 }
