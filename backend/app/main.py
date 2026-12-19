@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from redis.asyncio import ConnectionPool, Redis
 
+from app.account import router as account_router
 from app.auction.api import router as auction_router
 from app.auction.engine import AuctionEngine
 from app.admin import router as admin_router
@@ -72,6 +73,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(admin_router)
+app.include_router(account_router)
 app.include_router(follows_router)
 app.include_router(auth_router, prefix="/api")
 app.include_router(auth_router)

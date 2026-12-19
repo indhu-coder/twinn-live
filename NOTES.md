@@ -1,31 +1,98 @@
-# ShopOn logo + vertical live feed + smaller fonts + black Giveaway
+# ShopOn reference-video corrections
 
-Apply over `shopon-splash-black-home.zip`:
-1. Close Expo.
+Layout patterns from the reference video, rebuilt with ShopOn
+branding, logo and copy. No third-party name, logo, assets or text.
+No twin avatars. Fixed 60-second timer and buyer gating unchanged.
+Font sizes stay at the smaller mobile scale.
+
+## What changed
+
+### Home (black)
+- Top bar: ShopOn logo, **Search ShopOn** pill, message / bell /
+  gift icon buttons on the right.
+- Horizontal **category cards** row: For You (your avatar),
+  Trending/Live Now when present, then product categories as dark
+  rounded tiles with cover image, live count or product count.
+  Empty categories are still omitted.
+- 2-column live show cards: seller avatar + name **above** the
+  cover, red **Live · viewer count** pill on the cover, title
+  below, category line. Product tiles show the same live pill.
+- Viewer counts are real: backend reads the Redis presence set
+  (`show:{id}:presence`). Unknown presence shows plain "Live" —
+  numbers are never invented.
+
+### Live room (full page, web + native)
+- Top-left: seller avatar, name, yellow **Follow** pill (local
+  toggle), show title, **Watch to earn** timer chip counting your
+  watch time, 60s sudden-death note. No fake star rating.
+- Top-right: red **viewer count** pill with dropdown chevron,
+  black **Giveaway** card below it with entries count (real
+  presence pool) or honest state.
+- Right rail, top to bottom: **More, Clip, Boost (count), Share,
+  Wallet, Shop** (product thumb + product-count badge).
+- Left chat with avatar initials; **Say something...** pill input
+  with yellow heart circle button and floating yellow hearts.
+- Pinned item row: thumb, title, condition, "+ shipping + taxes",
+  right side price + "est." + timer.
+- Winning line ("X is winning!") above the bid row.
+- Bottom row: dark **Custom** button + big yellow **Bid ₹X »**.
+  Custom opens an amount sheet (quick chips + input, validated
+  against the next minimum). **Awaiting Next Item** state between
+  lots; ended/sold state in the same footprint.
+- **Won overlay**: centre avatar + name, "Won the auction!",
+  amount, floating yellow hearts; dismiss with Keep watching.
+- Payment-info prompt sheet appears before bidding only when it
+  is detectable that payment is missing (not signed in); signed-in
+  buyers already have the demo payment method, so no prompt.
+
+### Sheets
+- **Boost Seller** (yellow header): Community Boost + Send a Tip
+  (tip is prototype-labelled, no charge).
+- **Payments & Shipping**: Coupons / Delivery / Payment /
+  Referrals rows (Payment opens Account; others prototype-labelled).
+- **Shop**: Search shop, Filter / Sort / Auction / Giveaway / Sold
+  chips, Products (n) list rows with thumb, title, qty + condition,
+  price, bids state, **Pre-bid** button (local, prototype-labelled;
+  host sees Pin & start), mini live preview bottom-right.
+- **Share**: show card, Copy link (clipboard on web), More Apps
+  (system share sheet).
+- **More**: Payments & Shipping, Share, Bid history, Report.
+
+### Backend (small, tested)
+- `GET /api/shows` summaries and `GET /api/shows/{id}` now include
+  `viewer_count` (and `giveaway_entries` on the detail) from Redis
+  presence; `null` when unknown.
+- Show detail now returns `seller_name` (store name or masked
+  display name, never a raw email).
+
+## Apply
+
+Over `shopon-logo-vertical-live-feed.zip`:
+
+1. Close Expo **and FastAPI** (backend changed this time).
 2. Unzip over `D:\Twinn.live\whatnot-commercial`.
-3. Restart Expo with `--clear`, hard-refresh (Ctrl+Shift+R). Frontend only — no FastAPI/Celery restart, no migration.
+3. Restart FastAPI (Celery restart not required; no migration).
+4. Restart Expo with `--clear`, hard-refresh the browser.
 
-## Logo
-- Recreated mark (pink rounded square, white S ribbon, pink play triangle) as a reusable `ShopOnLogo` component — used on the yellow splash (items fly into it), login, and home header. Her WhatsApp JPEG is not embedded.
-- Generated clean icon assets: `mobile/assets/icon.png` (1024), `adaptive-icon.png` (1024 foreground, pink background in app.json), `splash-icon.png` (1024), `favicon.png` (196), wired in `app.json`. Slug/package/bundle IDs unchanged.
+Prepared remotely, not tested on your Windows machine.
 
-## Vertical live feed (Insta/Reels style)
-- Opening a live show (product tile tap or `/live/[showId]?itemId=…` deep link) lands on that show's full-height page inside the phone column.
-- Scroll/swipe down: next live show full page (web CSS scroll-snap, native paging FlatList). Scroll up: previous show. Shows ordered live-first, then upcoming, ended last, from `GET /api/shows`.
-- Each active page: black stage, seller + LIVE + 60s timer top-left, black Giveaway pill top-right, right rail (yellow heart/Boost/Clip/Wallet/Shop), left chat overlay, pinned product card, chat composer + bid bar.
-- Only the active page connects the auction socket + LiveKit. Other pages are posters (image/seller/state) with no socket/camera, so scrolling never opens parallel rooms. Chat/bid/giveaway act on the active show only.
-- Shop opens the store/queue as a sheet over the page (host pin/start there); bottom tabs hidden in the feed, back button (top-left) exits to black product home, page indicator top-centre.
-- If only the demo show exists: its page + end card "No more live shows — scroll up or back to products".
+## Verify against the video screens
 
-## Smaller fonts + black Giveaway
-- Typography reduced to mobile-app scale across screens: body 13–14, secondary 11–12, card titles 13–14, headings 17–20, prices 14–15. Splash wordmark stays large. Touch targets stay ≥44px.
-- Giveaway button: translucent black pill, subtle yellow border/shadow, yellow "🎁 Giveaway" text, top-right of the live page.
-
-## Verify
-1. Cold open: yellow splash, items fly into the new pink S logo.
-2. Login/home header show the S logo; home is black 2-column product tiles with compact text.
-3. Tap a live product: full-page live room, black Giveaway pill top-right, rail right, chat left, bid bar bottom.
-4. Scroll down: next show snaps in full page (or the end card if only demo). Scroll up returns.
-5. Back button returns to products. Seller sees host controls on own show; buyer never does.
-
-Prepared remotely; web export + type-check verified here, not yet tested on your Windows machine.
+- [ ] Home: Search ShopOn pill + 3 icons; category cards scroll;
+      seller above each live card; Live pill shows viewer count
+      when someone is in the room.
+- [ ] Open a live show: Follow pill, Watch to earn counting,
+      viewer pill + black Giveaway card top-right.
+- [ ] Right rail order More → Clip → Boost → Share → Wallet →
+      Shop with thumb + badge; each opens its sheet/action.
+- [ ] Chat left with initials; Say something... + yellow heart;
+      hearts float.
+- [ ] Pin an item: pinned row with condition/shipping/taxes and
+      price + timer; bid from another account → winning line.
+- [ ] Custom bid below minimum is rejected with a message; valid
+      custom bid is accepted; Bid button bids next increment.
+- [ ] Timer ends with a winner → Won overlay; next lot not pinned
+      → Awaiting Next Item.
+- [ ] Shop sheet search/filter/sort/pre-bid; Share copy link;
+      Boost sheet yellow header; Payments & Shipping rows.
+- [ ] Buyer still sees no Sell/Go Live; timer never extends.

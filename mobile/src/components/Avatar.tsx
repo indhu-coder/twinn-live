@@ -30,10 +30,13 @@ export function Avatar({
   name,
   avatarUrl,
   size = 36,
+  yellowFallback = false,
 }: {
   name?: string | null;
   avatarUrl?: string | null;
   size?: number;
+  /** Account/profile header: brand-yellow initial instead of a hashed colour. */
+  yellowFallback?: boolean;
 }) {
   const resolved = resolveAvatarUrl(avatarUrl);
   const [failed, setFailed] = useState(false);
@@ -63,12 +66,16 @@ export function Avatar({
           width: size,
           height: size,
           borderRadius: radius,
-          backgroundColor: FALLBACK_COLORS[colorIndex],
+          backgroundColor: yellowFallback ? colors.yellow : FALLBACK_COLORS[colorIndex],
         },
       ]}
     >
       <Text
-        style={[styles.initial, { fontSize: Math.max(10, Math.round(size * 0.42)) }]}
+        style={[
+          styles.initial,
+          yellowFallback && { color: colors.onYellow },
+          { fontSize: Math.max(10, Math.round(size * 0.42)) },
+        ]}
       >
         {initial}
       </Text>

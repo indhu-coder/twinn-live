@@ -95,6 +95,18 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(120))
+    # Public handle (@username). Nullable: accounts created before
+    # 0008 (and anyone who has not picked one) fall back to the email
+    # prefix in the API payload. Stored lowercase, validated in auth.
+    username: Mapped[str | None] = mapped_column(
+        String(30), unique=True, nullable=True, index=True
+    )
+    bio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    # JSON object of notification toggles (allowlisted keys, bool
+    # values; validated/parsed in app.auth). Text so it works the
+    # same on Postgres and SQLite without a JSONB migration split.
+    notification_prefs: Mapped[str | None] = mapped_column(Text, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -116,6 +128,45 @@ class User(Base):
     bids: Mapped[list["Bid"]] = relationship(back_populates="bidder")
     orders: Mapped[list["Order"]] = relationship(back_populates="buyer")
     payment_methods: Mapped[list["PaymentMethod"]] = relationship(back_populates="user")
+    addresses: Mapped[list["UserAddress"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class UserAddress(Base):
+    """A saved shipping / return address for an account.
+
+    At most one row per user has is_default_shipping set; that
+    invariant is maintained by app.account (clearing the previous
+    default on create, promoting the oldest remaining address when
+    the default is deleted), not by a partial unique index, so it
+    behaves identically on Postgres and SQLite.
+    """
+
+    __tablename__ = "user_addresses"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    full_name: Mapped[str] = mapped_column(String(160))
+    country: Mapped[str] = mapped_column(String(80))
+    line1: Mapped[str] = mapped_column(String(255))
+    line2: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    city: Mapped[str] = mapped_column(String(120))
+    state: Mapped[str] = mapped_column(String(120))
+    postal_code: Mapped[str] = mapped_column(String(32))
+    is_default_shipping: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    is_return: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    user: Mapped[User] = relationship(back_populates="addresses")
 
 
 class SellerProfile(Base):

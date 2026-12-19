@@ -2,6 +2,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
@@ -31,6 +32,51 @@ PASSWORD_HASH_ROUNDS = 310_000
 DEMO_PASSWORD = "Pass1234!"
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_USERNAME_PATTERN = re.compile(r"^[a-z0-9_]{3,30}$")
+
+# Notification toggle keys the account UI may store. Anything else is
+# rejected on write and dropped on read, so the JSON column can never
+# accumulate arbitrary client-supplied keys.
+NOTIFICATION_PREF_KEYS = frozenset(
+    {
+        "push",
+        "challenges",
+        "followed_users",
+        "offers",
+        "pre_bids",
+        "purchases",
+        "recommendations",
+        "referrals",
+        "rewards",
+        "saved_content",
+        "social_activity",
+        "seller_auctions",
+        "seller_orders",
+        "seller_promote",
+        "seller_promotional",
+        "seller_guidance",
+        "seller_shows",
+        "general_promotional",
+    }
+)
+
+
+def parse_notification_prefs(raw: str | None) -> dict[str, bool]:
+    """Stored JSON text -> {allowlisted key: bool}. Never raises:
+    a corrupt/legacy value reads back as no preferences set."""
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {
+        key: value
+        for key, value in parsed.items()
+        if key in NOTIFICATION_PREF_KEYS and isinstance(value, bool)
+    }
 
 
 class LoginRequest(BaseModel):
@@ -72,32 +118,84 @@ class RegisterRequest(BaseModel):
         return display_name
 
 
-def validate_avatar_url(value: object) -> str | None:
-    """Avatar URL: http(s) image, or our own uploaded-avatar path.
+def validate_avatar_url(value: object, field: str = "avatar_url") -> str | None:
+    """Avatar/cover URL: http(s) image, or our own uploaded-avatar path.
 
-    Empty/None clears the picture (initials fallback). Anything else
-    (javascript:, data:, relative junk) is rejected.
+    Empty/None clears the picture (initials/blank fallback). Anything
+    else (javascript:, data:, relative junk) is rejected. Cover
+    images reuse the same rules (and the same upload directory).
     """
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError("avatar_url must be a string URL")
+        raise ValueError(f"{field} must be a string URL")
     value = value.strip()
     if not value:
         return None
     if len(value) > 2048:
-        raise ValueError("avatar_url is too long")
+        raise ValueError(f"{field} is too long")
     if value.startswith(("https://", "http://", "/uploads/avatars/")):
         return value
-    raise ValueError("avatar_url must start with http://, https:// or /uploads/avatars/")
+    raise ValueError(f"{field} must start with http://, https:// or /uploads/avatars/")
 
 
 class UpdateProfileRequest(BaseModel):
     display_name: str | None = None
+    username: str | None = None
+    bio: str | None = None
+    cover_url: str | None = None
     avatar_url: str | None = None
     phone: str | None = None
     notify_email_live: bool | None = None
     notify_sms_live: bool | None = None
+    # Partial updates merge into the stored preferences (PATCH
+    # semantics per toggle); sending null clears them all.
+    notification_prefs: dict[str, bool] | None = None
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _validate_username(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Username must be 3-30 lowercase letters, numbers or underscores")
+        username = value.strip().lower()
+        if not username:
+            return None
+        if not _USERNAME_PATTERN.fullmatch(username):
+            raise ValueError("Username must be 3-30 lowercase letters, numbers or underscores")
+        return username
+
+    @field_validator("bio", mode="before")
+    @classmethod
+    def _validate_bio(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Bio must be text")
+        if len(value) > 750:
+            raise ValueError("Bio must be 750 characters or fewer")
+        return value.strip() or None
+
+    @field_validator("cover_url", mode="before")
+    @classmethod
+    def _validate_cover(cls, value: object) -> str | None:
+        return validate_avatar_url(value, field="cover_url")
+
+    @field_validator("notification_prefs", mode="before")
+    @classmethod
+    def _validate_notification_prefs(cls, value: object) -> dict[str, bool] | None:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ValueError("notification_prefs must be an object of true/false toggles")
+        unknown = sorted(str(key) for key in value if key not in NOTIFICATION_PREF_KEYS)
+        if unknown:
+            raise ValueError(f"Unknown notification preference: {', '.join(unknown)}")
+        for key, toggle in value.items():
+            if not isinstance(toggle, bool):
+                raise ValueError(f"notification_prefs.{key} must be true or false")
+        return dict(value)
 
     @field_validator("phone", mode="before")
     @classmethod
@@ -182,17 +280,26 @@ def create_access_token(user_id: str) -> str:
     )
 
 
+def _username_for(user: User) -> str:
+    """Chosen handle, or the email prefix until one is picked."""
+    return user.username or user.email.split("@", 1)[0]
+
+
 def _user_payload(user: User, role: str) -> dict[str, object]:
     return {
         "id": str(user.id),
         "email": user.email,
         "display_name": user.display_name,
+        "username": _username_for(user),
+        "bio": user.bio,
+        "cover_url": user.cover_url,
         "role": role,
         "avatar_url": user.avatar_url,
         "is_admin": bool(user.is_admin),
         "phone": user.phone,
         "notify_email_live": bool(user.notify_email_live),
         "notify_sms_live": bool(user.notify_sms_live),
+        "notification_prefs": parse_notification_prefs(user.notification_prefs),
         # Configured-or-not only, so Account can be honest about
         # whether email/SMS can actually send yet. Never values.
         "email_notifications_configured": bool(os.getenv("SMTP_HOST", "").strip()),
@@ -224,6 +331,10 @@ def _auth_response(
     phone: str | None = None,
     notify_email_live: bool = True,
     notify_sms_live: bool = False,
+    username: str | None = None,
+    bio: str | None = None,
+    cover_url: str | None = None,
+    notification_prefs: dict[str, bool] | None = None,
 ) -> dict[str, object]:
     return {
         "access_token": access_token or create_access_token(str(user_id)),
@@ -232,12 +343,16 @@ def _auth_response(
             "id": str(user_id),
             "email": email,
             "display_name": display_name,
+            "username": username or email.split("@", 1)[0],
+            "bio": bio,
+            "cover_url": cover_url,
             "role": role,
             "avatar_url": avatar_url,
             "is_admin": bool(is_admin),
             "phone": phone,
             "notify_email_live": bool(notify_email_live),
             "notify_sms_live": bool(notify_sms_live),
+            "notification_prefs": notification_prefs or {},
         },
     }
 
@@ -292,6 +407,10 @@ async def login(body: LoginRequest) -> dict[str, object]:
             phone=user.phone,
             notify_email_live=bool(user.notify_email_live),
             notify_sms_live=bool(user.notify_sms_live),
+            username=user.username,
+            bio=user.bio,
+            cover_url=user.cover_url,
+            notification_prefs=parse_notification_prefs(user.notification_prefs),
         )
 
 
@@ -502,6 +621,23 @@ async def update_me(
         user = await session.get(User, current.id)
         if "display_name" in fields and body.display_name is not None:
             user.display_name = body.display_name
+        if "username" in fields:
+            if body.username is not None and body.username != user.username:
+                taken = await session.scalar(
+                    select(User.id).where(
+                        User.username == body.username, User.id != user.id
+                    )
+                )
+                if taken is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="That username is already taken",
+                    )
+            user.username = body.username
+        if "bio" in fields:
+            user.bio = body.bio
+        if "cover_url" in fields:
+            user.cover_url = body.cover_url
         if "avatar_url" in fields:
             user.avatar_url = body.avatar_url
         if "phone" in fields:
@@ -510,7 +646,23 @@ async def update_me(
             user.notify_email_live = body.notify_email_live
         if "notify_sms_live" in fields and body.notify_sms_live is not None:
             user.notify_sms_live = body.notify_sms_live
-        await session.commit()
+        if "notification_prefs" in fields:
+            if body.notification_prefs is None:
+                user.notification_prefs = None
+            else:
+                merged = parse_notification_prefs(user.notification_prefs)
+                merged.update(body.notification_prefs)
+                user.notification_prefs = json.dumps(merged, sort_keys=True)
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            # Username uniqueness race between the check above and
+            # commit; the pre-check handles the normal conflict.
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That username is already taken",
+            ) from exc
         await session.refresh(user)
         session.expunge(user)
     return await _profile_payload(user)

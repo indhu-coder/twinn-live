@@ -93,12 +93,18 @@ async def test_seeded_demo_users_authenticate_and_support_concurrent_logins(
                 "id": seller_id,
                 "email": SELLER_EMAIL,
                 "display_name": "Demo Seller",
+                # Account sections (0008): email-prefix username
+                # fallback until a handle is picked.
+                "username": "seller",
+                "bio": None,
+                "cover_url": None,
                 "role": "seller",
                 "avatar_url": None,
                 "is_admin": False,
                 "phone": None,
                 "notify_email_live": True,
                 "notify_sms_live": False,
+                "notification_prefs": {},
             }
 
         buyer_response = await client.post(

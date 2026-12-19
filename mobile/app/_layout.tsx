@@ -59,6 +59,13 @@ export default function RootLayout() {
             <Stack.Screen name="categories" options={{ headerShown: false, title: "Categories" }} />
             <Stack.Screen name="activity" options={{ headerShown: false, title: "Activity" }} />
             <Stack.Screen name="account" options={{ headerShown: false, title: "Account" }} />
+            <Stack.Screen name="profile" options={{ headerShown: false, title: "Profile" }} />
+            <Stack.Screen name="edit-profile" options={{ headerShown: false, title: "Edit profile" }} />
+            <Stack.Screen name="payments-shipping" options={{ headerShown: false, title: "Payments & Shipping" }} />
+            <Stack.Screen name="add-payment" options={{ headerShown: false, title: "Add payment method" }} />
+            <Stack.Screen name="addresses" options={{ headerShown: false, title: "Addresses" }} />
+            <Stack.Screen name="add-address" options={{ headerShown: false, title: "Add address" }} />
+            <Stack.Screen name="notification-settings" options={{ headerShown: false, title: "Notifications" }} />
             <Stack.Screen name="admin" options={{ headerShown: false, title: "Admin panel" }} />
             <Stack.Screen name="studio/index" options={{ title: "Seller Studio" }} />
             <Stack.Screen name="studio/[showId]" options={{ title: "Seller Studio" }} />

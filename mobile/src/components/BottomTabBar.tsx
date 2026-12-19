@@ -23,7 +23,17 @@ function tabForPath(pathname: string): TabKey | null {
   if (pathname.startsWith("/activity") || pathname.startsWith("/orders"))
     return "activity";
   if (pathname.startsWith("/admin")) return "admin";
-  if (pathname.startsWith("/account")) return "account";
+  if (
+    pathname.startsWith("/account") ||
+    pathname.startsWith("/profile") ||
+    pathname.startsWith("/edit-profile") ||
+    pathname.startsWith("/payments-shipping") ||
+    pathname.startsWith("/add-payment") ||
+    pathname.startsWith("/addresses") ||
+    pathname.startsWith("/add-address") ||
+    pathname.startsWith("/notification-settings")
+  )
+    return "account";
   return null;
 }
 
