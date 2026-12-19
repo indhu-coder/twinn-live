@@ -1,4 +1,5 @@
 import os
+import secrets
 from urllib.parse import urlparse, urlunparse
 from datetime import timedelta
 
@@ -56,10 +57,24 @@ def create_room_token(
     is_host: bool,
 ) -> str:
     api_key, api_secret = _livekit_credentials()
-    identity = str(user_id or "").strip()
+    user_identity = str(user_id or "").strip()
     room = str(show_id or "").strip()
-    if not identity or not room:
+    if not user_identity or not room:
         raise RuntimeError("LiveKit identity and room are required")
+    # LiveKit identities must be unique per participant: the same
+    # account open as seller in one window and buyer in another (or
+    # a reconnect racing the old socket) would otherwise kick the
+    # first connection out of the room. Keep the user id as prefix
+    # for traceability, add role + per-token session nonce.
+    # Hyphen separators keep the identity to the plain opaque-string
+    # shape used throughout LiveKit examples. Colons are documented
+    # as acceptable in an arbitrary identity string, but removing
+    # them eliminates one needless variable when a viewer join is
+    # rejected while the host join works.
+    identity = (
+        f"{user_identity}-{'host' if is_host else 'viewer'}-"
+        f"{secrets.token_hex(4)}"
+    )
     # LiveKit Cloud caps display name at 256 UTF-8 bytes.
     name = str(display_name or "").strip()[:128]
 
@@ -83,6 +98,12 @@ def create_room_token(
                 ),
                 can_publish_data=is_host,
                 can_subscribe=True,
+                # Explicitly ordinary participants. Neither role is a
+                # hidden/recorder participant; spelling this out keeps
+                # host and viewer tokens differing only in publish
+                # permission and identity role.
+                hidden=False,
+                recorder=False,
             )
         )
     )
@@ -156,4 +177,24 @@ def livekit_diagnostics() -> dict:
         "livekit_host": host_type,
         "livekit_config_valid": config_valid,
         "livekit_config_error": config_error,
+    }
+
+
+def livekit_token_diagnostics(
+    *, user_id: str, show_id: str, is_host: bool
+) -> dict:
+    """Safe shape returned beside a minted token so clients can
+    show/copy diagnostics without decoding (or exposing) the JWT.
+    Issuer prefix is only the first 3 chars — Cloud keys start
+    "API", a local dev key reads "dev" — plus length. No key,
+    secret, URL, or token."""
+    api_key = _clean_env("LIVEKIT_API_KEY")
+    diag = livekit_diagnostics()
+    return {
+        "livekit_host_type": diag["livekit_host"],
+        "issuer_prefix": api_key[:3],
+        "issuer_length": len(api_key),
+        "identity_user_suffix": str(user_id)[-8:],
+        "room_suffix": str(show_id)[-8:],
+        "role": "host" if is_host else "viewer",
     }

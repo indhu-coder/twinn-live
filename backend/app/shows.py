@@ -18,7 +18,11 @@ from app.auth import get_authenticated_user
 from app.db import AsyncSessionLocal
 from app.demo_reset import reset_demo_show
 from app.display_names import safe_winner_name
-from app.livekit import create_room_token, livekit_server_url
+from app.livekit import (
+    create_room_token,
+    livekit_server_url,
+    livekit_token_diagnostics,
+)
 from app.notifications import enqueue_live_notifications
 from app.settlement_state import (
     make_snapshot,
@@ -1609,4 +1613,7 @@ async def get_show_token(
         "role": "host" if is_host else "viewer",
         "can_publish": is_host,
         "can_subscribe": True,
+        "diagnostics": livekit_token_diagnostics(
+            user_id=user_id, show_id=room, is_host=is_host
+        ),
     }

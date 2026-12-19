@@ -10,6 +10,11 @@ import type {
 } from "livekit-client";
 
 import { getApiBaseUrl } from "../api";
+import {
+  fullErrorText,
+  liveKitDiagnostics,
+  type LiveKitDiagnostics,
+} from "../livekitDiagnostics";
 import { colors, radii, spacing } from "../theme";
 
 type Props = {
@@ -42,10 +47,12 @@ type RoomToken = {
   role: "host" | "viewer";
   can_publish: boolean;
   can_subscribe?: boolean;
+  diagnostics: LiveKitDiagnostics;
 };
 
 async function fetchRoomToken(showId: string, authToken: string): Promise<RoomToken> {
-  const response = await fetch(`${getApiBaseUrl()}/api/shows/${showId}/token`, {
+  const apiBaseUrl = getApiBaseUrl();
+  const response = await fetch(`${apiBaseUrl}/api/shows/${showId}/token`, {
     method: "POST",
     headers: { Authorization: `Bearer ${authToken}` },
   });
@@ -54,11 +61,23 @@ async function fetchRoomToken(showId: string, authToken: string): Promise<RoomTo
     | null;
   if (!response.ok || !body?.token || !body.server_url) {
     throw new Error(
-      body?.detail ??
-        "Could not get a live-room token. Is FastAPI running with LiveKit configured?",
+      `${body?.detail ?? "Could not get a live-room token."} ` +
+        `(token endpoint: ${apiBaseUrl}/api/shows/${showId}/token, HTTP ${response.status})`,
     );
   }
-  return body;
+  const diagnostics = liveKitDiagnostics({
+    apiBaseUrl,
+    serverUrl: body.server_url,
+    token: body.token,
+    role: body.role,
+    room: body.room,
+  });
+  // Safe shape only — never log the token itself. This line in the
+  // browser console proves WHICH backend minted the token (hosted
+  // Railway vs localhost fallback) and WHICH LiveKit host/issuer it
+  // targets, the two facts behind every "invalid token" so far.
+  console.info("[ShopOn LiveKit]", diagnostics.summary);
+  return { ...body, diagnostics };
 }
 
 function errorName(reason: unknown): string {
@@ -127,6 +146,8 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
   const [viewerStatus, setViewerStatus] = useState("");
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [viewerRetry, setViewerRetry] = useState(0);
+  const [diagnostics, setDiagnostics] = useState("");
+  const [copied, setCopied] = useState(false);
 
   const roomRef = useRef<Room | null>(null);
   const localTracksRef = useRef<LocalTrack[]>([]);
@@ -250,6 +271,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         "This account is not the host of this show, so it cannot publish camera. Log in as the seller who owns the show.",
       );
     }
+    setDiagnostics(roomToken.diagnostics.summary);
     const room = new Room({ adaptiveStream: true, dynacast: true });
     room.on(RoomEvent.Disconnected, () => {
       if (!mountedRef.current) return;
@@ -267,9 +289,11 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       setStatus("● Live to buyers — reconnected, camera publishing.");
     });
     await withTimeout(
-      room.connect(roomToken.server_url, roomToken.token),
+      room.connect(roomToken.server_url, roomToken.token, {
+        autoSubscribe: true,
+      }),
       12000,
-      `LiveKit server unreachable at ${roomToken.server_url}. Check livekit-server is running (port 7880) and backend LIVEKIT_URL points to it. Your preview stays local until it connects.`,
+      `LiveKit connect timed out. Diagnostics: ${roomToken.diagnostics.summary}`,
     );
     roomRef.current = room;
     for (const track of tracks) {
@@ -338,7 +362,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       setHostState(hasPreview ? "preview" : "error");
       setStatus(
         hasPreview
-          ? `Preview only — buyers can't see you yet. ${reason instanceof Error ? reason.message : "Live connection failed."}`
+          ? `Preview only — buyers can't see you yet. ${fullErrorText(reason)}`
           : friendlyCameraError(reason),
       );
       attachLocalPreview();
@@ -409,7 +433,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       return;
     }
     let cancelled = false;
-    const room = new Room({ adaptiveStream: true });
+    const room = new Room({ adaptiveStream: true, dynacast: true });
     roomRef.current = room;
 
     const showRemoteVideo = (track: RemoteTrack) => {
@@ -494,10 +518,13 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     void (async () => {
       try {
         const roomToken = await fetchRoomToken(showId, authToken);
+        if (!cancelled) setDiagnostics(roomToken.diagnostics.summary);
         await withTimeout(
-          room.connect(roomToken.server_url, roomToken.token),
+          room.connect(roomToken.server_url, roomToken.token, {
+            autoSubscribe: true,
+          }),
           12000,
-          "LiveKit server unreachable",
+          `LiveKit connect timed out. Diagnostics: ${roomToken.diagnostics.summary}`,
         );
         if (cancelled) return;
         // Tracks already publishing when we joined.
@@ -523,9 +550,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       } catch (reason) {
         if (!cancelled) {
           setViewerStatus(
-            `Seller video unavailable — showing the product. Bidding still works. ${
-              reason instanceof Error ? reason.message : ""
-            } Tap Reconnect video after checking LiveKit is running.`,
+            `Seller video unavailable — showing the product. Bidding still works. ${fullErrorText(reason)}`,
           );
         }
       }
@@ -556,6 +581,16 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     isHost && mode === "camera" && hostState !== "off" && hostState !== "starting";
   const showVideo = isHost ? showHostVideo : hasRemoteVideo;
   const busy = hostState === "starting" || hostState === "connecting";
+
+  const copyDiagnostics = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard can be blocked; the text is selectable as fallback.
+    }
+  };
 
   const videoElement = createElement("video", {
     ref: videoRef,
@@ -623,7 +658,13 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
           ) : busy ? (
             <Text style={styles.compactStatus}>{hostState === "starting" ? "Permission…" : "Publishing…"}</Text>
           ) : status && (hostState === "error" || hostState === "preview") ? (
-            <Text numberOfLines={2} style={styles.compactStatus}>{status}</Text>
+            <View style={styles.diagnosticBox}>
+              <Text selectable accessibilityRole="alert" style={styles.compactStatus}>{status}</Text>
+              {diagnostics ? <Text selectable style={styles.diagnosticText}>{diagnostics}</Text> : null}
+              <Pressable accessibilityRole="button" accessibilityLabel="Copy LiveKit diagnostics" onPress={() => void copyDiagnostics(`${status}\n${diagnostics}`)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
+                <Text style={styles.copyButtonText}>{copied ? "Copied" : "Copy diagnostics"}</Text>
+              </Pressable>
+            </View>
           ) : null}
         </View>
       ) : isHost ? (
@@ -661,6 +702,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
           </View>
 
           <Text
+            selectable
             accessibilityRole="alert"
             style={[
               styles.status,
@@ -672,6 +714,15 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
               ? "Buyers see the product image. One tap below asks camera permission and publishes to buyers."
               : status}
           </Text>
+
+          {diagnostics && hostState !== "live" ? (
+            <View style={styles.diagnosticBox}>
+              <Text selectable style={styles.diagnosticText}>{diagnostics}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Copy LiveKit diagnostics" onPress={() => void copyDiagnostics(`${status}\n${diagnostics}`)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
+                <Text style={styles.copyButtonText}>{copied ? "Copied" : "Copy diagnostics"}</Text>
+              </Pressable>
+            </View>
+          ) : null}
 
           <View style={styles.controls}>
             {hostState !== "live" && !busy ? (
@@ -741,9 +792,18 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
            when action is needed (unmute / reconnect / camera off). */
         <View style={styles.buyerChipWrap} pointerEvents="box-none">
           {!hasRemoteVideo && viewerStatus ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => setViewerRetry((n) => n + 1)} style={({ pressed }) => [styles.buyerChip, pressed && styles.pressed]}>
-              <Text numberOfLines={2} style={styles.buyerChipText}>{viewerStatus} Tap to reconnect.</Text>
-            </Pressable>
+            <View style={styles.buyerChip}>
+              <Text selectable accessibilityRole="alert" style={styles.buyerChipText}>{viewerStatus}</Text>
+              {diagnostics ? <Text selectable style={styles.diagnosticText}>{diagnostics}</Text> : null}
+              <View style={styles.diagnosticActions}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => setViewerRetry((n) => n + 1)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
+                  <Text style={styles.copyButtonText}>Reconnect video</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Copy LiveKit diagnostics" onPress={() => void copyDiagnostics(`${viewerStatus}\n${diagnostics}`)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
+                  <Text style={styles.copyButtonText}>{copied ? "Copied" : "Copy diagnostics"}</Text>
+                </Pressable>
+              </View>
+            </View>
           ) : null}
           {audioBlocked ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Unmute seller audio" onPress={() => void unmuteAudio()} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
@@ -786,7 +846,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    maxWidth: 300,
+    maxWidth: 340,
     flexWrap: "wrap",
   },
   iconButton: {
@@ -804,15 +864,20 @@ const styles = StyleSheet.create({
   },
   compactStartText: { color: colors.onAccent, fontWeight: "700", fontSize: 11 },
   compactLive: { color: "#4ade80", fontWeight: "700", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
-  compactStatus: { color: colors.liveText, fontWeight: "700", fontSize: 10, lineHeight: 14, maxWidth: 190, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
-  buyerChipWrap: { position: "absolute", top: 204, left: spacing.md, zIndex: 30 },
+  compactStatus: { color: colors.liveText, fontWeight: "700", fontSize: 11, lineHeight: 15, maxWidth: 320, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 3 },
+  buyerChipWrap: { position: "absolute", top: 204, left: spacing.md, right: 76, zIndex: 30 },
+  diagnosticBox: { gap: 4, maxWidth: 320 },
+  diagnosticText: { color: "#fde68a", fontWeight: "600", fontSize: 10, lineHeight: 14, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 3 },
+  diagnosticActions: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  copyButton: { minHeight: 32, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  copyButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 10 },
   buyerChip: {
-    minHeight: 32, borderRadius: radii.pill,
-    backgroundColor: "rgba(8,8,10,.66)",
+    borderRadius: radii.md,
+    backgroundColor: "rgba(8,8,10,.78)",
     borderWidth: 1, borderColor: colors.liveBorder,
-    alignItems: "center", justifyContent: "center", paddingHorizontal: 10,
+    paddingHorizontal: 10, paddingVertical: 8, gap: 5, maxWidth: 340,
   },
-  buyerChipText: { color: colors.liveMuted, fontWeight: "700", fontSize: 10 },
+  buyerChipText: { color: colors.liveText, fontWeight: "700", fontSize: 11, lineHeight: 15 },
   toggleRow: {
     flexDirection: "row",
     backgroundColor: colors.liveSurface,

@@ -39,8 +39,10 @@ def test_host_and_viewer_tokens_have_expected_publish_permissions(monkeypatch):
     assert host_claims["video"]["canPublishData"] is True
     assert viewer_claims["video"].get("canPublishData") in (False, None)
     # Identity/name carried for participant labels; bounded TTL.
-    assert host_claims["sub"] == "seller-123"
-    assert viewer_claims["sub"] == "buyer-123"
+    # Identity = user id + role + per-token session nonce, so the
+    # same account in two windows does not kick itself out.
+    assert host_claims["sub"].startswith("seller-123-host-")
+    assert viewer_claims["sub"].startswith("buyer-123-viewer-")
     assert 0 < host_claims["exp"] - host_claims["nbf"] <= 2 * 3600 + 60
 
 
@@ -134,6 +136,11 @@ def test_show_token_rooms_by_resolved_uuid_for_slug_and_uuid(monkeypatch):
     host_body, viewer_body = host.json(), viewer.json()
     assert host_body["room"] == str(show_id) == viewer_body["room"]
     assert host_body["role"] == "host" and host_body["can_publish"] is True
+    # Safe diagnostics ride along: issuer shape only, never the key.
+    assert host_body["diagnostics"]["issuer_prefix"] == "tes"
+    assert host_body["diagnostics"]["issuer_length"] == len("test-api-key")
+    assert host_body["diagnostics"]["livekit_host_type"] == "localhost"
+    assert "test-api-key" not in str(host_body["diagnostics"])
     assert viewer_body["role"] == "viewer" and viewer_body["can_publish"] is False
     assert viewer_body["can_subscribe"] is True
     host_claims = jwt.decode(
@@ -168,7 +175,9 @@ def test_token_claims_exact_shape_and_signature(monkeypatch):
         }
         claims = jwt.decode(token, secret, algorithms=["HS256"])
         assert claims["iss"] == "APItestkey123"
-        assert claims["sub"] == "user-uuid"
+        assert claims["sub"].startswith(
+            f"user-uuid-{'host' if is_host else 'viewer'}-"
+        )
         assert claims["name"] == "Demo Buyer"
         assert 0 < claims["exp"] - claims["nbf"] <= 2 * 3600 + 60
         video = claims["video"]
@@ -177,6 +186,9 @@ def test_token_claims_exact_shape_and_signature(monkeypatch):
         assert video["canSubscribe"] is True
         assert video["canPublish"] is is_host
         assert video["canPublishData"] is is_host
+        assert video.get("hidden") in (False, None)
+        assert video.get("recorder") in (False, None)
+        assert ":" not in claims["sub"]
         if is_host:
             assert video["canPublishSources"] == ["camera", "microphone"]
         else:
@@ -233,3 +245,24 @@ def test_server_url_cleaned_and_normalised(monkeypatch):
     diag = livekit_diagnostics()
     assert diag["livekit_config_valid"] is False
     assert diag["livekit_config_error"] == "invalid_url_scheme"
+
+
+def test_same_user_tokens_have_unique_identities(monkeypatch):
+    """Seller window + buyer window on one account must not share a
+    LiveKit identity (second join would kick the first)."""
+    monkeypatch.setenv("LIVEKIT_API_KEY", "APItestkey123")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "test-livekit-secret")
+    identities = {
+        jwt.decode(
+            create_room_token(
+                show_id="show-uuid",
+                user_id="user-uuid",
+                display_name="Demo",
+                is_host=is_host,
+            ),
+            "test-livekit-secret",
+            algorithms=["HS256"],
+        )["sub"]
+        for is_host in (True, False, True)
+    }
+    assert len(identities) == 3

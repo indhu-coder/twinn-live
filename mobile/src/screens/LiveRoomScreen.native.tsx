@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import {
   Pressable,
   ScrollView,
+  Share,
   StatusBar,
   StyleSheet,
   Text,
@@ -25,6 +26,7 @@ import { useAuth } from "../auth";
 import { useCurrency } from "../currency";
 import { colors, radii, spacing } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
+import { fullErrorText, liveKitDiagnostics } from "../livekitDiagnostics";
 import { useRouter } from "expo-router";
 import {
   FollowPill,
@@ -60,6 +62,7 @@ type Props = {
 type RoomTokenResponse = {
   server_url: string;
   token: string;
+  room: string;
   role: "host" | "viewer";
 };
 
@@ -222,6 +225,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   // prompt then); buyers never publish / never get asked.
   const [publishEnabled, setPublishEnabled] = useState(false);
   const [liveKitStatus, setLiveKitStatus] = useState("");
+  const [liveKitDiagnosticsText, setLiveKitDiagnosticsText] = useState("");
+  const [tokenRetry, setTokenRetry] = useState(0);
   const [giveawayBusy, setGiveawayBusy] = useState(false);
   const [giveawayMessage, setGiveawayMessage] = useState("");
   const showToast = (message: string) => setLocalToast({ message, key: Date.now() });
@@ -271,9 +276,28 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             headers: { Authorization: `Bearer ${authToken}` },
           },
         );
-        if (!response.ok) throw new Error("Unable to join live room.");
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as
+            | { detail?: string }
+            | null;
+          throw new Error(
+            `${body?.detail ?? "Unable to join live room."} ` +
+              `(token endpoint: ${baseUrl}/api/shows/${show.show_id}/token, HTTP ${response.status})`,
+          );
+        }
         const value = (await response.json()) as RoomTokenResponse;
-        if (!controller.signal.aborted) setRoom(value);
+        if (!controller.signal.aborted) {
+          const diagnostics = liveKitDiagnostics({
+            apiBaseUrl: baseUrl,
+            serverUrl: value.server_url,
+            token: value.token,
+            role: value.role,
+            room: value.room,
+          });
+          console.info("[ShopOn LiveKit]", diagnostics.summary);
+          setLiveKitDiagnosticsText(diagnostics.summary);
+          setRoom(value);
+        }
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
@@ -284,7 +308,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       });
 
     return () => controller.abort();
-  }, [authToken, showId]);
+  }, [authToken, showId, tokenRetry]);
 
   const auction = useAuctionSocket(resolvedShowId, room?.role, authToken, user?.display_name || user?.email);
 
@@ -406,7 +430,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           }
           onError={(error) =>
             setLiveKitStatus(
-              `Live video unavailable: ${error.message}. Check LiveKit is running; bidding still works.`,
+              `Live video unavailable — showing the product. Bidding still works. ${fullErrorText(error)}`,
             )
           }
           onMediaDeviceFailure={() =>
@@ -427,7 +451,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       ) : (
         <View style={styles.videoFallback}>
           {productFallback}
-          <Text style={styles.fallbackText}>
+          <Text selectable style={styles.fallbackText}>
             {roomError ||
               (authToken
                 ? "Connecting to live show..."
@@ -462,9 +486,45 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
         </View>
         {liveNow ? <WatchToEarnChip /> : null}
         {liveKitStatus ? (
-          <Text accessibilityRole="alert" style={styles.bidError}>
-            {liveKitStatus}
-          </Text>
+          <View style={styles.diagnosticBox}>
+            <Text selectable accessibilityRole="alert" style={styles.bidError}>
+              {liveKitStatus}
+            </Text>
+            {liveKitDiagnosticsText ? (
+              <Text selectable style={styles.diagnosticText}>
+                {liveKitDiagnosticsText}
+              </Text>
+            ) : null}
+            <View style={styles.diagnosticActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Reconnect seller video with a fresh token"
+                onPress={() => {
+                  // Fresh token fetch: a token minted before a key
+                  // rotation stays invalid until re-fetched.
+                  setPublishEnabled(false);
+                  setLiveKitStatus("");
+                  setRoom(null);
+                  setTokenRetry((n) => n + 1);
+                }}
+                style={({ pressed }) => [styles.diagnosticButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.diagnosticButtonText}>Reconnect video</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Copy or share LiveKit diagnostics"
+                onPress={() =>
+                  void Share.share({
+                    message: `${liveKitStatus}\n${liveKitDiagnosticsText}`,
+                  }).catch(() => undefined)
+                }
+                style={({ pressed }) => [styles.diagnosticButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.diagnosticButtonText}>Copy diagnostics</Text>
+              </Pressable>
+            </View>
+          </View>
         ) : null}
       </View>
 
@@ -727,7 +787,12 @@ const styles = StyleSheet.create({
   },
   historyLine: { color: colors.liveText, fontSize: 11, fontWeight: "700" },
   bidBarError: { color: "#fca5a5", fontSize: 11, fontWeight: "700", textAlign: "center", paddingBottom: 4 },
-  bidError: { color: "#fca5a5", fontWeight: "700", fontSize: 12 },
+  bidError: { color: "#fca5a5", fontWeight: "700", fontSize: 12, lineHeight: 16 },
+  diagnosticBox: { gap: 5, maxWidth: 340, backgroundColor: "rgba(8,8,10,.78)", borderRadius: radii.md, padding: 8 },
+  diagnosticText: { color: "#fde68a", fontWeight: "600", fontSize: 10, lineHeight: 14 },
+  diagnosticActions: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  diagnosticButton: { minHeight: 32, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  diagnosticButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 10 },
   chatWrap: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 15 },
   pinnedWrap: {
     position: "absolute",

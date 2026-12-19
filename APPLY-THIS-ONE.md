@@ -1,70 +1,50 @@
-# ShopOn - apply this one (2026-12-17, live notifications)
+# Apply this one — ShopOn cumulative 2026-12-19 viewer-token audit
 
-ONE cumulative package. Supersedes the admin/avatar/transparent-chat
-zip and every earlier zip. Apply only this, whether or not you
-applied any of those. Prepared remotely, not yet tested on your
-Windows machine.
+Supersedes livekit-diagnostics and every earlier zip. Apply ONLY this one.
+Includes everything before (publish fix, compact live room, reference
+layout, overlay fix, notifications/avatar/admin, auto-migrate/seed,
+admin lockdown, APK config + LiveKit/WebRTC pins).
 
-## New: go-live notifications (email + SMS)
-- Follow is real now: tap Follow in a seller live room. Followers
-  are notified when that seller goes live (first item pinned).
-  Later pins in the same show do not re-notify. Demo reset re-arms
-  it for the next run. The seller also gets a confirmation.
-- Account -> Live notifications: phone number, Email toggle
-  (on by default), SMS toggle. Seller Studio shows how many
-  followers will be notified.
-- Demo buyer already follows the demo seller after seeding.
-- Admin panel -> Live notifications: provider status and the log
-  (sent / skipped / failed with reason, destinations masked).
+## What changed
+Seller camera works while buyer viewer join gets invalid token 401.
+Host/viewer tokens were decoded and compared: same issuer, room,
+roomJoin, canSubscribe, expiry; viewer differs only by
+canPublish=false, canPublishData=false, no canPublishSources, and
+identity role. That is LiveKit's documented subscribe-only shape.
 
-## Turn sending on (values go in backend .env only, never chat)
-Email (works first): add SMTP_HOST, SMTP_PORT, SMTP_USER,
-SMTP_PASSWORD, SMTP_FROM. Optional: SMTP_USE_TLS, APP_BASE_URL
-(public site URL used for the join link in messages).
-SMS: either TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM,
-or SMS_WEBHOOK_URL (receives POST JSON {"to","message"}; optional
-SMS_WEBHOOK_TOKEN). India: transactional SMS to Indian numbers
-needs DLT registration and an approved template with the provider,
-so email is the quick win; SMS logs as skipped until configured.
-Restart FastAPI (and Celery worker) after editing .env. Until
-providers are set, go-live still works and every alert is logged
-as skipped with the reason - nothing is silently lost.
-Local note: notifications run through Celery locally, so keep the
-Celery worker running; free single-service hosting runs them
-in-process automatically.
-
-## Also includes everything before
-- Profile pictures for seller/buyer, admin panel, transparent chat.
-- Currency options + regional estimate below rupee amounts.
-- Seller camera one-tap allow-and-go-live, buyer subscribe-only.
-- ENDED everywhere after end, sleek fonts, working bid button.
-- Yellow ShopOn splash, black tiles, vertical live feed, rail,
-  black Giveaway, viewer counts.
-- Demo admin is prototype-only: change/remove before public link.
-- Camera needs http://localhost:8081 or HTTPS; LiveKit on 7880.
+Defensive viewer-token cleanup in this package:
+- Participant identity separators changed from colons to hyphens:
+  user-host-nonce / user-viewer-nonce.
+- hidden=false and recorder=false are explicit for both roles.
+- Diagnostics line now also shows canSubscribe, canPublishData,
+  sources, and idColon=yes/no, so seller and buyer lines can be
+  compared field-for-field. No token/key/secret is shown.
 
 ## Apply
-1. Close Expo AND FastAPI. MySQL/Redis/LiveKit stay running.
-2. Unzip over D:\Twinn.live\whatnot-commercial (overwrite).
-3. In D:\Twinn.live\whatnot-commercial\backend run:
-   alembic upgrade head
-   python -m scripts.seed_demo
-   Expect item_count: 10 and an admin_email line. Migration 0007
-   adds phone/notification prefs, follows, notification log.
-4. Restart FastAPI and Celery worker (new notification task).
-5. Restart Expo with --clear, hard-refresh, log in again.
-
-## Verify
-1. Buyer: Account -> Live notifications, email toggle on, save.
-   (Demo buyer already follows demo seller; or tap Follow in the
-   seller live room.)
-2. Seller: Studio shows follower count. Pin first item to go live.
-3. Admin: Live notifications log shows follower email + seller
-   confirmation rows - sent if SMTP is set, otherwise skipped
-   with "email not configured" reason. Pin a second item: no new
-   rows (no spam).
-4. Add SMTP values to backend .env, restart FastAPI + Celery,
-   reset demo, go live again: rows should read sent and the email
-   should arrive.
-Send one video: buyer follow/settings -> seller go live -> admin
-notification log.
+1. Close Expo. Unzip over D:\Twinn.live\whatnot-commercial
+   (overwrite when asked; do not extract into a nested folder).
+2. git status must list at least:
+   backend/app/livekit.py
+   backend/tests/test_livekit.py
+   mobile/src/livekitDiagnostics.ts
+   If clean, the zip went to the wrong/nested folder.
+3. git add backend mobile
+   git commit -m "viewer token identity cleanup"
+   git push
+   Wait Railway deployment Success. No .env in git status.
+4. Start Expo in the SAME PowerShell window where env is set:
+   cd D:\Twinn.live\whatnot-commercial\mobile
+   $env:EXPO_PUBLIC_API_URL="https://twinn-live-api-production-f2d13016.up.railway.app"
+   $env:EXPO_PUBLIC_WS_URL="wss://twinn-live-api-production-f2d13016.up.railway.app"
+   npx expo start --web --clear
+5. Hard-refresh both windows, fresh login seller + buyer.
+   Seller must show "Live to buyers" (preview alone does not prove
+   publishing or credentials). Then buyer Reconnect video.
+6. If buyer still 401: tap Copy diagnostics on BOTH seller and
+   buyer and paste both lines. They must match on api=, livekit=,
+   iss= prefix/len, room suffix; differ only role/canPublish/
+   canPublishData/sources/identity suffix. idColon must be no.
+   Any api/livekit/iss mismatch means the two windows are not using
+   the same backend/LiveKit project, regardless of preview working.
+7. APK: cd mobile, npm install --legacy-peer-deps,
+   eas build --platform android --profile preview.
