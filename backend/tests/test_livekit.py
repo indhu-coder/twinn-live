@@ -186,14 +186,22 @@ def test_token_claims_exact_shape_and_signature(monkeypatch):
         assert video["canSubscribe"] is True
         assert video["canPublish"] is is_host
         assert video["canPublishData"] is is_host
-        assert video.get("hidden") in (False, None)
-        assert video.get("recorder") in (False, None)
         assert ":" not in claims["sub"]
         if is_host:
             assert video["canPublishSources"] == ["camera", "microphone"]
+            assert video["hidden"] is False
+            assert video["recorder"] is False
         else:
-            # Documented subscribe-only shape omits sources entirely.
-            assert "canPublishSources" not in video
+            # Exact documented subscribe-only grant, nothing else:
+            # no sources (empty list would pair with canPublish=false,
+            # contrary to docs), no hidden/recorder flags.
+            assert video == {
+                "roomJoin": True,
+                "room": "show-uuid",
+                "canPublish": False,
+                "canSubscribe": True,
+                "canPublishData": False,
+            }
 
 
 def test_env_quotes_and_whitespace_are_cleaned(monkeypatch):

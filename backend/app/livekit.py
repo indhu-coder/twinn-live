@@ -98,12 +98,18 @@ def create_room_token(
                 ),
                 can_publish_data=is_host,
                 can_subscribe=True,
-                # Explicitly ordinary participants. Neither role is a
-                # hidden/recorder participant; spelling this out keeps
-                # host and viewer tokens differing only in publish
-                # permission and identity role.
-                hidden=False,
-                recorder=False,
+                # Host keeps explicit ordinary-participant flags.
+                # Viewer grant is deliberately the exact minimal
+                # subscribe-only shape from LiveKit docs:
+                # roomJoin, room, canSubscribe=true,
+                # canPublish=false, canPublishData=false, and no
+                # canPublishSources/hidden/recorder fields at all.
+                # Buyer still cannot publish camera, mic, screen,
+                # or data; removing every nonessential viewer field
+                # eliminates grant-shape variables after a field
+                # 401 on viewer joins while host joins worked.
+                hidden=False if is_host else None,
+                recorder=False if is_host else None,
             )
         )
     )
