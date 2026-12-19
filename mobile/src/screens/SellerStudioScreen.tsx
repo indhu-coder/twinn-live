@@ -20,6 +20,7 @@ import {
 } from "../components/ItemGallery";
 import type { ListingType, ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
+import { ListingPhotoCapture } from "../components/ListingPhotoCapture";
 import { useAuth } from "../auth";
 import { BottomTabBar } from "../components/BottomTabBar";
 import { CATEGORIES, PRODUCT_CATEGORIES } from "../shows";
@@ -38,6 +39,7 @@ type ListingDraft = {
   title: string;
   description: string;
   image_url: string;
+  image_urls: string[];
   starting_price: string;
   min_increment: string;
   quantity: string;
@@ -48,6 +50,8 @@ type ListingDraft = {
   shipping_profile_name: string;
   shipping_paid_by: PaidBy;
   giveaway_followers_only: boolean;
+  giveaway_duration_seconds: string;
+  giveaway_eligibility: string;
 };
 
 type ShippingSettings = {
@@ -98,6 +102,7 @@ const emptyDraft = (listing_type: ListingType = "auction"): ListingDraft => ({
   title: "",
   description: "",
   image_url: "",
+  image_urls: [],
   starting_price: "",
   min_increment: "1.00",
   quantity: "1",
@@ -108,6 +113,8 @@ const emptyDraft = (listing_type: ListingType = "auction"): ListingDraft => ({
   shipping_profile_name: "",
   shipping_paid_by: "",
   giveaway_followers_only: false,
+  giveaway_duration_seconds: "60",
+  giveaway_eligibility: "everyone",
 });
 
 function draftFromItem(item: ShowItem): ListingDraft {
@@ -116,6 +123,7 @@ function draftFromItem(item: ShowItem): ListingDraft {
     title: item.title,
     description: item.description ?? "",
     image_url: item.image_url ?? "",
+    image_urls: item.image_urls?.length ? item.image_urls : item.image_url ? [item.image_url] : [],
     starting_price: item.starting_price ?? "",
     min_increment: item.min_increment ?? "1.00",
     quantity: String(item.quantity ?? 1),
@@ -131,6 +139,8 @@ function draftFromItem(item: ShowItem): ListingDraft {
     shipping_profile_name: item.shipping_profile_name ?? "",
     shipping_paid_by: (item.shipping_paid_by as PaidBy) ?? "",
     giveaway_followers_only: Boolean(item.giveaway_followers_only),
+    giveaway_duration_seconds: String(item.giveaway_duration_seconds ?? 60),
+    giveaway_eligibility: item.giveaway_eligibility ?? (item.giveaway_followers_only ? "followers" : "everyone"),
   };
 }
 
@@ -144,9 +154,10 @@ function draftToPayload(draft: ListingDraft, label: string) {
   if (
     imageUrl &&
     !imageUrl.startsWith("https://") &&
-    !imageUrl.startsWith("http://")
+    !imageUrl.startsWith("http://") &&
+    !imageUrl.startsWith("/uploads/listings/")
   ) {
-    throw new Error(`Image URL for ${label} must start with http:// or https://`);
+    throw new Error(`Image URL for ${label} must start with http:// or https://, or use Take photo`);
   }
   const price = Number(draft.starting_price);
   if (draft.listing_type !== "giveaway" && (!Number.isFinite(price) || price <= 0)) {
@@ -178,13 +189,18 @@ function draftToPayload(draft: ListingDraft, label: string) {
     }
     shippingCostCents = Math.round(cost * 100);
   }
+  const giveawayDuration = Number(draft.giveaway_duration_seconds || "60");
+  if (draft.listing_type === "giveaway" && (!Number.isInteger(giveawayDuration) || giveawayDuration < 10 || giveawayDuration > 600)) {
+    throw new Error(`Giveaway timer for ${label} must be 10–600 seconds`);
+  }
   if (draft.shipping_paid_by === "free" && shippingCostCents) {
     throw new Error(`Shipping cost must be 0 when shipping is free (${label})`);
   }
   return {
     title: draft.title.trim(),
     description: draft.description.trim() || null,
-    image_url: imageUrl || null,
+    image_url: (draft.image_urls[0] ?? imageUrl) || null,
+    image_urls: draft.image_urls.length ? draft.image_urls : imageUrl ? [imageUrl] : [],
     starting_price:
       draft.listing_type === "giveaway" ? "0" : String(price),
     min_increment: String(minIncrement),
@@ -203,7 +219,9 @@ function draftToPayload(draft: ListingDraft, label: string) {
       ? { shipping_paid_by: draft.shipping_paid_by }
       : {}),
     giveaway_followers_only:
-      draft.listing_type === "giveaway" && draft.giveaway_followers_only,
+      draft.listing_type === "giveaway" && draft.giveaway_eligibility === "followers",
+    giveaway_duration_seconds: giveawayDuration,
+    giveaway_eligibility: draft.listing_type === "giveaway" ? draft.giveaway_eligibility : "everyone",
   };
 }
 
@@ -240,6 +258,7 @@ export function SellerStudioScreen({ showId }: Props) {
   const [addDraft, setAddDraft] = useState<ListingDraft>(emptyDraft());
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [adhocGiveawayTitle, setAdhocGiveawayTitle] = useState("Show giveaway");
+  const [giveawayCountdown, setGiveawayCountdown] = useState<{itemId:string;seconds:number}|null>(null);
   const [demoToolsOpen, setDemoToolsOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -675,6 +694,19 @@ export function SellerStudioScreen({ showId }: Props) {
       );
     });
 
+  useEffect(() => {
+    if (!giveawayCountdown) return;
+    if (giveawayCountdown.seconds <= 0) {
+      const item = showItems.find((e) => e.item_id === giveawayCountdown.itemId);
+      setGiveawayCountdown(null);
+      if (item) void runGiveawayListing(item);
+      return;
+    }
+    const timer = setTimeout(() => setGiveawayCountdown((c) => c ? {...c, seconds:c.seconds-1} : c), 1000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [giveawayCountdown]);
+
   const runAdhocGiveaway = () =>
     submit(async () => {
       const result = await apiRequest<{ winner_name?: string | null; title: string }>(
@@ -1011,7 +1043,7 @@ export function SellerStudioScreen({ showId }: Props) {
           </View>
           {editingId === item.item_id ? (
             <View style={styles.editorBox}>
-              <ListingEditor draft={editDraft} onChange={setEditDraft} />
+              <ListingEditor draft={editDraft} onChange={setEditDraft} accessToken={authToken} />
               <ActionButton
                 title="Save listing"
                 accent
@@ -1278,7 +1310,7 @@ export function SellerStudioScreen({ showId }: Props) {
               {adding ? (
                 <View style={styles.editorBox}>
                   <Text style={styles.itemHeading}>New listing</Text>
-                  <ListingEditor draft={addDraft} onChange={setAddDraft} />
+                  <ListingEditor draft={addDraft} onChange={setAddDraft} accessToken={authToken} />
                   <ActionButton
                     title="Add listing to show"
                     accent
@@ -1336,8 +1368,7 @@ export function SellerStudioScreen({ showId }: Props) {
                       />
                     ) : null}
                   </View>
-                  <ListingEditor
-                    draft={draft}
+                  <ListingEditor accessToken={authToken} draft={draft}
                     onChange={(next) =>
                       setDrafts((current) =>
                         current.map((entry, entryIndex) =>
@@ -1380,7 +1411,7 @@ export function SellerStudioScreen({ showId }: Props) {
             <Text style={styles.sectionTitle}>Giveaway</Text>
             <Text style={styles.meta}>
               {viewerCount != null
-                ? `${viewerCount} viewer${viewerCount === 1 ? "" : "s"} in the room — the winner is picked at random from viewers watching live.`
+                ? `${viewerCount} entr${viewerCount === 1 ? "y" : "ies"} (viewers in room) — winner picked at random when timer ends or you run the draw.`
                 : "Winner is picked at random from viewers watching live."}{" "}
               Giveaways run only while the show is live.
             </Text>
@@ -1432,9 +1463,11 @@ export function SellerStudioScreen({ showId }: Props) {
                     <Text style={styles.meta}>
                       {[
                         `Qty left ${item.quantity ?? 1}`,
-                        item.giveaway_followers_only
-                          ? "Followers only"
-                          : "Everyone watching",
+                        item.giveaway_eligibility === "buyers"
+                          ? "Buyers only"
+                          : item.giveaway_followers_only
+                            ? "Followers only"
+                            : "Everyone watching",
                         conditionLabel(item.condition),
                         shippingLabel(item, showCurrency),
                         item.winner_name ? `Won by ${item.winner_name}` : null,
@@ -1454,6 +1487,15 @@ export function SellerStudioScreen({ showId }: Props) {
                         }
                         onPress={() => void runGiveawayListing(item)}
                       />
+                      {giveawayCountdown?.itemId === item.item_id ? (
+                        <SmallButton title={`Drawing in ${giveawayCountdown.seconds}s · Cancel`} disabled={busy} onPress={() => setGiveawayCountdown(null)} />
+                      ) : (
+                        <SmallButton
+                          title={`Start ${item.giveaway_duration_seconds ?? 60}s entry timer`}
+                          disabled={busy || !showLive || item.status !== "draft" || (item.quantity ?? 1) <= 0}
+                          onPress={() => setGiveawayCountdown({ itemId: item.item_id, seconds: item.giveaway_duration_seconds ?? 60 })}
+                        />
+                      )}
                       <SmallButton
                         title="Edit in Listings"
                         disabled={busy}
@@ -1758,9 +1800,11 @@ export function SellerStudioScreen({ showId }: Props) {
 function ListingEditor({
   draft,
   onChange,
+  accessToken,
 }: {
   draft: ListingDraft;
   onChange: (draft: ListingDraft) => void;
+  accessToken: string;
 }) {
   const set = (patch: Partial<ListingDraft>) => onChange({ ...draft, ...patch });
   return (
@@ -1814,27 +1858,22 @@ function ListingEditor({
         multiline
         style={[styles.input, styles.multiline]}
       />
+      <ListingPhotoCapture
+        accessToken={accessToken}
+        imageUrls={draft.image_urls}
+        title={draft.listing_type === "giveaway" ? "Prize photos" : "Product photos"}
+        onChange={(image_urls) => set({ image_urls, image_url: image_urls[0] ?? "" })}
+      />
       <TextInput
-        value={draft.image_url}
-        onChangeText={(image_url) => set({ image_url })}
+        value={draft.image_url.startsWith("/uploads/") ? "" : draft.image_url}
+        onChangeText={(image_url) => set({ image_url, image_urls: image_url ? [image_url] : [] })}
         accessibilityLabel="Listing image URL"
-        placeholder="Product image link (https://...)"
+        placeholder="…or paste product image link (https://...)"
         autoCapitalize="none"
         keyboardType="url"
         placeholderTextColor={colors.muted}
         style={styles.input}
       />
-      {draft.image_url.trim() ? (
-        <ItemImage
-          imageUrl={draft.image_url}
-          title={draft.title.trim() || "Listing"}
-          height={110}
-        />
-      ) : (
-        <Text style={styles.meta}>
-          No image yet — buyers bid/buy more when they can see the item.
-        </Text>
-      )}
       <View style={styles.row}>
         {draft.listing_type !== "giveaway" ? (
           <View style={styles.halfInput}>
@@ -1982,6 +2021,27 @@ function ListingEditor({
               : "Everyone watching live can win."}
           </Text>
         </Pressable>
+      ) : null}
+      {draft.listing_type === "giveaway" ? (
+        <View style={styles.editorFields}>
+          <Text style={styles.fieldLabel}>Who can enter</Text>
+          <View style={styles.chipRow}>
+            {[{k:"everyone",l:"Everyone"},{k:"followers",l:"Followers only"},{k:"buyers",l:"Buyers only"}].map((e)=>(
+              <Chip key={e.k} label={e.l} selected={draft.giveaway_eligibility===e.k} onPress={()=>set({giveaway_eligibility:e.k,giveaway_followers_only:e.k==="followers"})} />
+            ))}
+          </View>
+          {draft.giveaway_eligibility==="buyers" ? <Text style={styles.meta}>Create before going live: only buyers who purchase after this giveaway is created can win.</Text> : null}
+          <Text style={styles.fieldLabel}>Entry timer before draw</Text>
+          <View style={styles.chipRow}>
+            {["30", "60", "120", "300"].map((seconds) => (
+              <Chip key={seconds} label={`${seconds}s`} selected={draft.giveaway_duration_seconds === seconds} onPress={() => set({ giveaway_duration_seconds: seconds })} />
+            ))}
+          </View>
+          <Text style={styles.meta}>
+            Entry rules: viewers watching live when the timer ends are entered automatically
+            {draft.giveaway_eligibility !== "everyone" ? ` (${draft.giveaway_eligibility} only)` : ""}. Winner is picked at random and announced in chat.
+          </Text>
+        </View>
       ) : null}
     </View>
   );

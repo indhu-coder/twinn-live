@@ -56,14 +56,21 @@ type OrdersResponse = {
   }[];
 };
 
+type ActivityRow = {
+  id: string; show_id: string; show_title: string; item_id: string;
+  title: string; image_url?: string | null; amount: string; currency: string;
+  status?: string; shipping_status?: string; item_status?: string;
+};
+type ActivityResponse = { purchases: ActivityRow[]; bids: ActivityRow[]; offers: ActivityRow[] };
+
 const EMPTY_COPY: Record<string, { title: string; body: string }> = {
   Purchases: {
     title: "No purchases yet",
-    body: "Win a live auction and your purchase will show up here once buyer order history is switched on. Join the demo show to try bidding.",
+    body: "Win a live auction or buy now and your purchase will show up here.",
   },
   Bids: {
     title: "No bids yet",
-    body: "Your live bids show in the room as you place them. A personal bid-history list is coming with the account activity update.",
+    body: "Place a bid in a live show and it will show up here.",
   },
   Offers: {
     title: "No offers yet",
@@ -84,8 +91,8 @@ const EMPTY_COPY: Record<string, { title: string; body: string }> = {
  * Saved is real but local-only (no watchlist endpoint yet, labelled
  * on-device). Sales is real: the seller's shows are found from the
  * public feed and each show's orders endpoint is aggregated.
- * Purchases/Bids/Offers have no per-user endpoint yet, so they show
- * honest empty states instead of invented rows.
+ * Purchases/Bids are real via GET /api/account/activity. Offers
+ * have no model yet, so that tab stays an honest empty state.
  */
 export function ActivityScreen({ initialTab }: { initialTab?: string }) {
   const router = useRouter();
@@ -110,6 +117,8 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [salesLoading, setSalesLoading] = useState(false);
   const [salesError, setSalesError] = useState("");
+  const [activity, setActivity] = useState<ActivityResponse>({ purchases: [], bids: [], offers: [] });
+  const [activityLoading, setActivityLoading] = useState(false);
 
   useEffect(() => {
     void fetchDemoShowId()
@@ -175,10 +184,20 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
     }
   }, [accessToken, isSeller, user]);
 
+  const loadActivity = useCallback(async () => {
+    if (!accessToken) return;
+    setActivityLoading(true);
+    try {
+      setActivity(await apiRequest<ActivityResponse>("/api/account/activity", accessToken));
+    } catch { /* keep honest empty state on failure */ }
+    finally { setActivityLoading(false); }
+  }, [accessToken]);
+
   useFocusEffect(
     useCallback(() => {
       if (activeTab === "Sales") void loadSales();
-    }, [activeTab, loadSales]),
+      if (activeTab === "Purchases" || activeTab === "Bids") void loadActivity();
+    }, [activeTab, loadSales, loadActivity]),
   );
 
   const copy = EMPTY_COPY[activeTab];
@@ -255,7 +274,7 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
                       onPress={() =>
                         router.push({
                           pathname: "/live/[showId]",
-                          params: { showId: entry.showId },
+                          params: entry.kind === "product" ? { showId: entry.showId, itemId: entry.id } : { showId: entry.showId },
                         })
                       }
                       style={({ pressed }) => [styles.smallBlack, pressed && styles.pressed]}
@@ -278,7 +297,7 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
         ) : activeTab === "Sales" && isSeller ? (
           salesLoading && sales.length === 0 ? (
             <View style={styles.emptyCard}>
-              <ActivityIndicator color={colors.text} />
+              <ActivityIndicator color={colors.brandYellow} />
               <Text style={styles.emptyBody}>Loading your sales…</Text>
             </View>
           ) : salesError ? (
@@ -334,6 +353,38 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
               </Pressable>
             </View>
           )
+        ) : (activeTab === "Purchases" || activeTab === "Bids") &&
+          (activityLoading || (activeTab === "Purchases" ? activity.purchases : activity.bids).length > 0) ? (
+          activityLoading && (activeTab === "Purchases" ? activity.purchases : activity.bids).length === 0 ? (
+            <View style={styles.emptyCard}>
+              <ActivityIndicator color={colors.brandYellow} />
+              <Text style={styles.emptyBody}>Loading {activeTab.toLowerCase()}…</Text>
+            </View>
+          ) : (
+            (activeTab === "Purchases" ? activity.purchases : activity.bids).map((row) => (
+              <Pressable
+                key={row.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${row.title}`}
+                onPress={() => router.push({ pathname: "/live/[showId]", params: { showId: row.show_id, itemId: row.item_id } })}
+                style={({ pressed }) => [styles.rowCard, pressed && styles.pressed]}
+              >
+                <View style={styles.rowImage}>
+                  <ItemImage imageUrl={row.image_url} title={row.title} height={64} />
+                </View>
+                <View style={styles.rowText}>
+                  <Text numberOfLines={2} style={styles.rowTitle}>{row.title}</Text>
+                  <Text style={styles.rowMeta}>
+                    {activeTab === "Purchases" ? "Paid" : "Your bid"} {formatPrice(row.amount, row.currency)} · {row.show_title}
+                  </Text>
+                  <EstimateText inrAmount={Number(row.amount)} />
+                  <Text style={styles.rowMeta}>
+                    {row.shipping_status ? `Shipping: ${row.shipping_status.replace(/_/g, " ")}` : row.item_status ?? row.status ?? ""}
+                  </Text>
+                </View>
+              </Pressable>
+            ))
+          )
         ) : (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>{copy.title}</Text>
@@ -357,13 +408,13 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
           </View>
         )}
       </ScrollView>
-      <BottomTabBar active="activity" />
+      <BottomTabBar active="activity" dark />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background },
+  root: { flex: 1, backgroundColor: colors.homeBackground },
   scroll: { flex: 1 },
   container: {
     flexGrow: 1,
@@ -373,13 +424,13 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
   },
-  eyebrow: { ...typography.eyebrow },
-  heading: { ...typography.heading },
+  eyebrow: { ...typography.eyebrow, color: colors.brandYellow },
+  heading: { color: colors.homeText, fontSize: 20, fontWeight: "800", lineHeight: 24 },
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   tabRow: {
     flexDirection: "row",
     width: "100%",
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: colors.homeSurface,
     borderRadius: radii.pill,
     padding: 4,
     gap: 2,
@@ -394,16 +445,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 2,
   },
-  tabSelected: { backgroundColor: colors.text },
-  tabText: { color: colors.muted, fontWeight: "700", fontSize: 11 },
-  tabTextSelected: { color: colors.onAccent, fontWeight: "700" },
-  emptyCard: { ...card, gap: spacing.md, alignItems: "stretch" },
-  emptyTitle: { ...typography.sectionTitle, textAlign: "center" },
-  emptyBody: { color: colors.muted, lineHeight: 21, textAlign: "center" },
+  tabSelected: { backgroundColor: colors.yellow },
+  tabText: { color: colors.homeMuted, fontWeight: "700", fontSize: 11 },
+  tabTextSelected: { color: colors.onYellow, fontWeight: "700" },
+  emptyCard: { backgroundColor: colors.homeSurface, borderColor: colors.homeBorder, borderWidth: 1, borderRadius: radii.xl, padding: spacing.md, gap: spacing.md, alignItems: "stretch" },
+  emptyTitle: { color: colors.homeText, fontSize: 13, fontWeight: "800", textAlign: "center" },
+  emptyBody: { color: colors.homeMuted, lineHeight: 21, textAlign: "center" },
   error: { color: colors.danger, fontWeight: "700", textAlign: "center" },
-  localNote: { color: colors.muted, fontSize: 11, fontWeight: "700" },
+  localNote: { color: colors.homeMuted, fontSize: 11, fontWeight: "700" },
   rowCard: {
-    ...card,
+    backgroundColor: colors.homeSurface,
+    borderColor: colors.homeBorder,
+    borderWidth: 1,
+    borderRadius: radii.xl,
     flexDirection: "row",
     gap: spacing.md,
     alignItems: "center",
@@ -411,8 +465,8 @@ const styles = StyleSheet.create({
   },
   rowImage: { width: 72 },
   rowText: { flex: 1, gap: 3 },
-  rowTitle: { color: colors.text, fontSize: 12, fontWeight: "700" },
-  rowMeta: { color: colors.muted, fontSize: 11, lineHeight: 17 },
+  rowTitle: { color: colors.homeText, fontSize: 12, fontWeight: "700" },
+  rowMeta: { color: colors.homeMuted, fontSize: 11, lineHeight: 17 },
   rowActions: { flexDirection: "row", gap: spacing.sm, marginTop: 4 },
   smallBlack: {
     minHeight: 44,

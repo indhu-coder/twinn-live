@@ -42,7 +42,7 @@ export function CategoriesScreen() {
     if (demoResult.status === "fulfilled") setDemoShow(demoResult.value);
     setError(
       showsResult.status === "rejected" && demoResult.status === "rejected"
-        ? "Unable to load categories. Is FastAPI running on port 8000?"
+        ? "Unable to load categories. Check your connection and try again."
         : "",
     );
     setLoading(false);
@@ -69,7 +69,9 @@ export function CategoriesScreen() {
         // as tiles they duplicated each other and showed a tappable
         // "0 products" tile even while loading/errored/empty.
         (summary) =>
-          summary.category !== "For You" && summary.category !== "Trending",
+          summary.category !== "For You" &&
+          summary.category !== "Trending" &&
+          summary.category !== "Live Now",
       ),
     [shows, demoShow],
   );
@@ -91,7 +93,7 @@ export function CategoriesScreen() {
 
         {loading && summaries.length === 0 ? (
           <View style={styles.stateBox}>
-            <ActivityIndicator color={colors.text} />
+            <ActivityIndicator color={colors.brandYellow} />
             <Text style={styles.stateText}>Loading categories…</Text>
           </View>
         ) : null}
@@ -153,7 +155,7 @@ export function CategoriesScreen() {
                 height={110}
               />
               <View style={styles.tileTitleRow}>
-                <Text style={styles.tileTitle}>{summary.category}</Text>
+                <Text numberOfLines={1} style={styles.tileTitle}>{summary.category}</Text>
                 {summary.liveCount > 0 ? (
                   <View style={styles.livePill}>
                     <Text style={styles.livePillText}>● {summary.liveCount} LIVE</Text>
@@ -178,13 +180,13 @@ export function CategoriesScreen() {
           ))}
         </View>
       </ScrollView>
-      <BottomTabBar active="categories" />
+      <BottomTabBar active="categories" dark />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background },
+  root: { flex: 1, backgroundColor: colors.homeBackground },
   scroll: { flex: 1 },
   container: {
     flexGrow: 1,
@@ -194,38 +196,36 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
     gap: spacing.md,
   },
-  eyebrow: { ...typography.eyebrow },
-  heading: { ...typography.heading },
-  subheading: { ...typography.subheading, marginBottom: spacing.sm },
+  eyebrow: { ...typography.eyebrow, color: colors.brandYellow },
+  heading: { color: colors.homeText, fontSize: 20, fontWeight: "800", lineHeight: 24 },
+  subheading: { color: colors.homeMuted, fontSize: 12, lineHeight: 16, marginBottom: spacing.sm },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   tile: {
-    flexGrow: 1,
-    flexBasis: "45%",
-    minWidth: 150,
-    maxWidth: 360,
+    flexBasis: "48.5%",
+    maxWidth: "48.5%",
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.homeBorder,
     borderRadius: radii.xl,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.homeSurface,
     padding: spacing.sm,
     gap: 4,
   },
-  tileTitle: { color: colors.text, fontSize: 12, fontWeight: "700" },
-  tileMeta: { color: colors.muted, fontSize: 11, fontWeight: "700" },
-  tileCover: { color: colors.textSecondary, fontSize: 11 },
+  tileTitle: { flex: 1, color: colors.homeText, fontSize: 12, fontWeight: "700" },
+  tileMeta: { color: colors.homeMuted, fontSize: 11, fontWeight: "700" },
+  tileCover: { color: colors.homeMuted, fontSize: 11 },
   stateBox: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xl },
-  stateTitle: { ...typography.sectionTitle },
-  stateText: { color: colors.muted, lineHeight: 20, textAlign: "center" },
+  stateTitle: { color: colors.homeText, fontSize: 13, fontWeight: "800" },
+  stateText: { color: colors.homeMuted, lineHeight: 20, textAlign: "center" },
   error: { color: colors.danger, fontWeight: "700", lineHeight: 20, textAlign: "center" },
   blackButton: {
     minHeight: 52,
     borderRadius: radii.pill,
-    backgroundColor: colors.text,
+    backgroundColor: colors.yellow,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
   },
-  blackButtonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
+  blackButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "700" },
   pressed: { opacity: 0.75 },
   tileTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
   livePill: { backgroundColor: colors.live, borderRadius: radii.pill, paddingHorizontal: 8, paddingVertical: 3 },

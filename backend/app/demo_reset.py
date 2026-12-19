@@ -479,7 +479,12 @@ async def reset_demo_database(session: AsyncSession) -> dict:
         item.starting_price = starting_price
         item.min_increment = min_increment
         item.weight = Decimal("0.250")
+        item.weight_grams = 250
         item.queue_position = position
+        item.sort_order = position
+        item.listing_type = "auction"
+        item.quantity = 1
+        item.giveaway_followers_only = False
         item.reserve_price = None
         item.status = AuctionItemStatus.DRAFT
         await session.flush()

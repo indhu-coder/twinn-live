@@ -21,6 +21,9 @@ from app.auth import _current_user, _role_for, _user_payload, get_authenticated_
 from app.db import AsyncSessionLocal
 from app.models import (
     AuctionItem,
+    Bid,
+    Order,
+    OrderItem,
     SellerFollow,
     SellerProfile,
     Show,
@@ -117,6 +120,73 @@ async def get_profile(
                 }
                 for item in shop_items
             ],
+        }
+
+
+@router.get("/activity")
+async def get_activity(
+    payload: dict = Depends(get_authenticated_user),
+) -> dict[str, object]:
+    """Real Purchases + Bids for Activity (Offers stay empty: no
+    offer model exists, so the client shows an honest empty state)."""
+    current = await _current_user(payload)
+    async with AsyncSessionLocal() as session:
+        purchase_rows = (
+            await session.execute(
+                select(OrderItem, Order, AuctionItem, Show)
+                .join(Order, OrderItem.order_id == Order.id)
+                .join(AuctionItem, OrderItem.auction_item_id == AuctionItem.id)
+                .join(Show, Order.show_id == Show.id)
+                .where(Order.buyer_id == current.id)
+                .order_by(Order.created_at.desc())
+                .limit(100)
+            )
+        ).all()
+        bid_rows = (
+            await session.execute(
+                select(Bid, AuctionItem, Show)
+                .join(AuctionItem, Bid.item_id == AuctionItem.id)
+                .join(Show, AuctionItem.show_id == Show.id)
+                .where(Bid.bidder_id == current.id)
+                .order_by(Bid.created_at.desc())
+                .limit(100)
+            )
+        ).all()
+        return {
+            "purchases": [
+                {
+                    "id": str(line.id),
+                    "order_id": str(order.id),
+                    "show_id": str(show.id),
+                    "show_title": show.title,
+                    "item_id": str(item.id),
+                    "title": item.title,
+                    "image_url": item.image_url,
+                    "amount": str(line.unit_price),
+                    "quantity": line.quantity,
+                    "currency": order.currency,
+                    "status": _status_value(order.status),
+                    "shipping_status": order.shipping_status,
+                    "created_at": order.created_at.isoformat() if order.created_at else None,
+                }
+                for line, order, item, show in purchase_rows
+            ],
+            "bids": [
+                {
+                    "id": str(bid.id),
+                    "show_id": str(show.id),
+                    "show_title": show.title,
+                    "item_id": str(item.id),
+                    "title": item.title,
+                    "image_url": item.image_url,
+                    "amount": str(bid.amount),
+                    "currency": show.currency,
+                    "item_status": _status_value(item.status),
+                    "created_at": bid.created_at.isoformat() if bid.created_at else None,
+                }
+                for bid, item, show in bid_rows
+            ],
+            "offers": [],
         }
 
 

@@ -151,7 +151,7 @@ export default function IndexScreen() {
       setError(
         err instanceof Error &&
           /failed to fetch|network|load failed/i.test(err.message)
-          ? "Cannot reach the ShopOn backend. Check FastAPI is running on port 8000, then try again."
+          ? "Cannot reach the ShopOn backend. Check your connection, then try again."
           : err instanceof Error
             ? err.message
           : err && typeof err === "object" && "message" in err &&

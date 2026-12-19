@@ -75,7 +75,10 @@ async def settle_winning_bid(
             raise ValueError(f"Winner {winner_id} has no verified {currency} payment method")
 
         capture = await session.scalar(
-            select(PaymentCapture).where(PaymentCapture.auction_item_id == item_uuid)
+            select(PaymentCapture)
+            .where(PaymentCapture.auction_item_id == item_uuid)
+            .order_by(PaymentCapture.created_at, PaymentCapture.id)
+            .limit(1)
         )
         if capture is None:
             capture = PaymentCapture(
@@ -162,12 +165,38 @@ async def settle_winning_bid(
             elif order.currency != currency:
                 raise ValueError("Cannot bundle auctions with different currencies into one order")
 
+            item = await session.get(AuctionItem, item_uuid)
+            if item is None:
+                raise ValueError(f"Auction item does not exist: {auction_id}")
             order_item = await session.scalar(
-                select(OrderItem).where(OrderItem.auction_item_id == item_uuid)
+                select(OrderItem)
+                .where(OrderItem.auction_item_id == item_uuid)
+                .order_by(OrderItem.created_at, OrderItem.id)
+                .limit(1)
             )
             if order_item is None:
-                session.add(OrderItem(order_id=order.id, auction_item_id=item_uuid, unit_price=amount))
+                # Snapshot the listing's shipping onto the order.
+                # The capture above was the winning bid only, so
+                # buyer-paid shipping is recorded as the order's
+                # shipping snapshot, not added to the charged
+                # total here.
+                session.add(
+                    OrderItem(
+                        order_id=order.id,
+                        auction_item_id=item_uuid,
+                        unit_price=amount,
+                        quantity=1,
+                        shipping_cost_cents=item.shipping_cost_cents,
+                    )
+                )
                 order.total_amount += amount
+                order.shipping_cost_cents = (
+                    order.shipping_cost_cents or 0
+                ) + item.shipping_cost_cents
+                if order.shipping_paid_by is None:
+                    order.shipping_paid_by = item.shipping_paid_by
+                if item.quantity > 0:
+                    item.quantity -= 1
             order.status = OrderStatus.PAID
 
             ledger = await session.scalar(
@@ -189,7 +218,4 @@ async def settle_winning_bid(
                     )
                 )
 
-            item = await session.get(AuctionItem, item_uuid)
-            if item is None:
-                raise ValueError(f"Auction item does not exist: {auction_id}")
             item.status = AuctionItemStatus.SOLD

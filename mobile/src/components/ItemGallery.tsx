@@ -37,6 +37,9 @@ export type ShowItem = {
   price?: string | null;
   buy_now_price?: string | null;
   giveaway_followers_only?: boolean;
+  giveaway_duration_seconds?: number | null;
+  giveaway_eligibility?: string | null;
+  image_urls?: string[] | null;
   sort_order?: number | null;
   weight?: string | null;
   weight_grams?: number | null;

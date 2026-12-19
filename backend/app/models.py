@@ -6,6 +6,7 @@ from decimal import Decimal
 from sqlalchemy import (
     Boolean,
     CHAR,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -75,6 +76,32 @@ class OrderStatus(str, enum.Enum):
     PAID = "paid"
     CANCELLED = "cancelled"
     REFUNDED = "refunded"
+
+
+class ListingType(str, enum.Enum):
+    """How a show listing is sold (0009 seller-studio listings).
+
+    Stored as a plain string + check constraint (not a Postgres
+    enum) so adding a type later needs no enum-type migration and
+    SQLite tests behave identically.
+    """
+
+    AUCTION = "auction"
+    BUY_NOW = "buy_now"
+    GIVEAWAY = "giveaway"
+
+
+class ShippingPaidBy(str, enum.Enum):
+    BUYER = "buyer"
+    SELLER = "seller"
+    FREE = "free"
+
+
+class ShippingStatus(str, enum.Enum):
+    PENDING = "pending"
+    LABEL_CREATED = "label_created"
+    SHIPPED = "shipped"
+    DELIVERED = "delivered"
 
 
 class EscrowEntryType(str, enum.Enum):
@@ -180,8 +207,40 @@ class SellerProfile(Base):
         Enum(KycStatus, name="kyc_status"), default=KycStatus.PENDING
     )
     payout_account_id: Mapped[str | None] = mapped_column(String(255), unique=True)
+    # Seller shipping defaults (0009): new listings copy these unless
+    # the listing overrides them. Cost is minor units (cents/paise)
+    # of the show currency; paid_by decides who is charged it.
+    shipping_profile_name: Mapped[str] = mapped_column(
+        String(80), default="Standard", server_default="Standard"
+    )
+    shipping_weight_grams: Mapped[int] = mapped_column(
+        Integer, default=500, server_default="500"
+    )
+    shipping_cost_cents: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    shipping_paid_by: Mapped[str] = mapped_column(
+        String(8), default=ShippingPaidBy.BUYER.value,
+        server_default=ShippingPaidBy.BUYER.value,
+    )
+    dispatch_days: Mapped[int] = mapped_column(
+        Integer, default=2, server_default="2"
+    )
+    carrier: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "shipping_paid_by IN ('buyer', 'seller', 'free')",
+            name="ck_seller_profiles_shipping_paid_by",
+        ),
+        CheckConstraint(
+            "shipping_weight_grams >= 0 AND shipping_cost_cents >= 0 "
+            "AND dispatch_days >= 0",
+            name="ck_seller_profiles_shipping_nonnegative",
+        ),
     )
 
     user: Mapped[User] = relationship(back_populates="seller_profile")
@@ -220,6 +279,21 @@ class Show(Base):
 
 class AuctionItem(Base):
     __tablename__ = "auction_items"
+    __table_args__ = (
+        CheckConstraint(
+            "listing_type IN ('auction', 'buy_now', 'giveaway')",
+            name="ck_auction_items_listing_type",
+        ),
+        CheckConstraint(
+            "shipping_paid_by IN ('buyer', 'seller', 'free')",
+            name="ck_auction_items_shipping_paid_by",
+        ),
+        CheckConstraint(
+            "quantity >= 0 AND weight_grams >= 0 "
+            "AND shipping_cost_cents >= 0",
+            name="ck_auction_items_listing_nonnegative",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     show_id: Mapped[uuid.UUID] = mapped_column(
@@ -228,12 +302,53 @@ class AuctionItem(Base):
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
     image_url: Mapped[str | None] = mapped_column(String(2048))
+    image_urls: Mapped[str | None] = mapped_column(Text, nullable=True)
     starting_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     min_increment: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("1.00")
     )
     weight: Mapped[Decimal] = mapped_column(Numeric(10, 3), default=Decimal("0.000"))
     queue_position: Mapped[int] = mapped_column(Integer, default=0)
+    # Seller-studio listing fields (0009). starting_price is the
+    # auction start, the Buy It Now price, or 0 for a giveaway.
+    # quantity is units still available (buy_now/giveaway decrement
+    # on each sale/award; auctions sell one unit). sort_order is
+    # the seller-arranged queue order, kept in sync with the older
+    # queue_position column on every write.
+    listing_type: Mapped[str] = mapped_column(
+        String(16), default=ListingType.AUCTION.value,
+        server_default=ListingType.AUCTION.value, index=True,
+    )
+    quantity: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1"
+    )
+    condition: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    shipping_profile_name: Mapped[str | None] = mapped_column(
+        String(80), nullable=True
+    )
+    weight_grams: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    shipping_cost_cents: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    shipping_paid_by: Mapped[str] = mapped_column(
+        String(8), default=ShippingPaidBy.BUYER.value,
+        server_default=ShippingPaidBy.BUYER.value,
+    )
+    giveaway_followers_only: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    giveaway_duration_seconds: Mapped[int] = mapped_column(
+        Integer, default=60, server_default="60"
+    )
+    giveaway_eligibility: Mapped[str] = mapped_column(
+        String(16), default="everyone", server_default="everyone"
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
     reserve_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     status: Mapped[AuctionItemStatus] = mapped_column(
         Enum(AuctionItemStatus, name="auction_item_status"),
@@ -275,6 +390,20 @@ class Order(Base):
         UniqueConstraint(
             "shipping_tracking_id", name="uq_orders_shipping_tracking_id"
         ),
+        CheckConstraint(
+            "shipping_status IN "
+            "('pending', 'label_created', 'shipped', 'delivered')",
+            name="ck_orders_shipping_status",
+        ),
+        CheckConstraint(
+            "shipping_paid_by IS NULL OR shipping_paid_by IN "
+            "('buyer', 'seller', 'free')",
+            name="ck_orders_shipping_paid_by",
+        ),
+        CheckConstraint(
+            "shipping_cost_cents >= 0",
+            name="ck_orders_shipping_cost_nonnegative",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
@@ -290,6 +419,23 @@ class Order(Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"))
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     shipping_tracking_id: Mapped[str | None] = mapped_column(String(80))
+    # Shipping snapshot (0009): cost accumulated from the order
+    # lines at sale time (later listing edits never rewrite it),
+    # who pays it, and fulfilment state. shipping_status moves
+    # pending -> label_created -> shipped -> delivered.
+    shipping_status: Mapped[str] = mapped_column(
+        String(16), default=ShippingStatus.PENDING.value,
+        server_default=ShippingStatus.PENDING.value,
+    )
+    shipping_cost_cents: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
+    shipping_paid_by: Mapped[str | None] = mapped_column(
+        String(8), nullable=True
+    )
+    shipped_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -307,18 +453,27 @@ class Order(Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
-    __table_args__ = (
-        UniqueConstraint("auction_item_id", name="uq_order_items_auction_item"),
-    )
+    # No unique constraint on auction_item_id since 0009: a
+    # buy_now listing with quantity > 1 (or a repeat giveaway
+    # award) legitimately produces several lines for one item.
+    # Auction settlement stays idempotent via its capture/escrow
+    # idempotency keys, not via this table.
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     order_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("orders.id", ondelete="CASCADE"), index=True
     )
     auction_item_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("auction_items.id", ondelete="RESTRICT")
+        GUID(), ForeignKey("auction_items.id", ondelete="RESTRICT"), index=True
     )
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    quantity: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1"
+    )
+    # Per-line shipping snapshot (minor units) at sale time.
+    shipping_cost_cents: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -329,9 +484,9 @@ class OrderItem(Base):
 
 class EscrowLedger(Base):
     __tablename__ = "escrow_ledger"
-    __table_args__ = (
-        UniqueConstraint("auction_item_id", name="uq_escrow_ledger_auction_item"),
-    )
+    # auction_item_id is indexed, not unique, since 0009: repeat
+    # buy_now purchases of one listing each hold escrow. The
+    # idempotency_key stays unique and is the dedupe guard.
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     order_id: Mapped[uuid.UUID] = mapped_column(
@@ -348,7 +503,7 @@ class EscrowLedger(Base):
         Enum(EscrowStatus, name="escrow_status"), default=EscrowStatus.HELD
     )
     auction_item_id: Mapped[uuid.UUID | None] = mapped_column(
-        GUID(), ForeignKey("auction_items.id", ondelete="RESTRICT")
+        GUID(), ForeignKey("auction_items.id", ondelete="RESTRICT"), index=True
     )
     idempotency_key: Mapped[str] = mapped_column(String(255), unique=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -386,8 +541,10 @@ class PaymentCapture(Base):
     __tablename__ = "payment_captures"
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    # Indexed, not unique, since 0009 (repeat buy_now captures for
+    # one listing); idempotency_key below remains the dedupe guard.
     auction_item_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("auction_items.id", ondelete="RESTRICT"), unique=True
+        GUID(), ForeignKey("auction_items.id", ondelete="RESTRICT"), index=True
     )
     winner_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("users.id", ondelete="RESTRICT"), index=True

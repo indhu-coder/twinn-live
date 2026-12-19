@@ -16,13 +16,21 @@
       "backgroundColor": "#ffd400"
     },
     "plugins": [
-      "@livekit/react-native-expo-plugin"
+      "@livekit/react-native-expo-plugin",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow ShopOn to access photos for listing images.",
+          "cameraPermission": "Allow ShopOn to take listing photos."
+        }
+      ]
     ],
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Allow camera access for live show hosts.",
-        "NSMicrophoneUsageDescription": "Allow microphone access for live show hosts."
+        "NSMicrophoneUsageDescription": "Allow microphone access for live show hosts.",
+        "NSPhotoLibraryUsageDescription": "Allow ShopOn to choose listing photos."
       },
       "bundleIdentifier": "live.twinn.app"
     },
@@ -31,7 +39,8 @@
       "versionCode": 1,
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

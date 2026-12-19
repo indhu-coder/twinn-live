@@ -46,18 +46,18 @@ function tabForPath(pathname: string): TabKey | null {
  * the same on web and native without restructuring existing routes
  * (/live/[showId], /studio, /orders/[showId] stay as they are).
  */
-export function BottomTabBar({ active, dark = false }: { active?: TabKey; dark?: boolean }) {
+export function BottomTabBar({ active, dark = true }: { active?: TabKey; dark?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const isSeller = user?.role === "seller";
-  const isAdmin = user?.role === "admin" || user?.is_admin === true;
+  const _isAdmin = user?.role === "admin" || user?.is_admin === true;
   // Admin tab is admin-only; Sell stays seller-only. Buyers/sellers
   // never see an Admin entry point.
+  // Reference tab set is five max; Admin is reached from Account.
   const tabs = TABS.filter(
-    (tab) =>
-      (tab.key !== "sell" || isSeller) && (tab.key !== "admin" || isAdmin),
+    (tab) => (tab.key !== "sell" || isSeller) && tab.key !== "admin",
   );
   const current = active ?? tabForPath(pathname);
 
@@ -76,13 +76,13 @@ export function BottomTabBar({ active, dark = false }: { active?: TabKey; dark?:
               accessibilityRole="tab"
               accessibilityLabel={isSell ? "Sell — open Seller Studio" : tab.label}
               accessibilityState={{ selected }}
-              onPress={() => router.replace(tab.href as never)}
+              onPress={() => { if (!selected) router.replace(tab.href as never); }}
               style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
             >
               <View
                 style={[
                   isSell ? styles.sellButton : styles.iconWrap,
-                  selected && !isSell && (dark ? styles.iconWrapSelectedDark : styles.iconWrapSelected),
+                  selected && (isSell ? styles.sellButtonSelected : dark ? styles.iconWrapSelectedDark : styles.iconWrapSelected),
                 ]}
               >
                 <Text
@@ -140,6 +140,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sellIcon: { color: colors.onYellow, fontSize: 15, fontWeight: "700", lineHeight: 28 },
+  sellButtonSelected: { borderWidth: 2, borderColor: colors.homeText },
   label: { color: colors.muted, fontSize: 11, fontWeight: "700" },
   labelSelected: { color: colors.text, fontWeight: "700" },
   pressed: { opacity: 0.7 },

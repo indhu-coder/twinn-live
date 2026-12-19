@@ -21,6 +21,10 @@ from app.models import (
     AuctionItem,
     AuctionItemStatus,
     Base,
+    Bid,
+    Order,
+    OrderItem,
+    OrderStatus,
     KycStatus,
     SellerFollow,
     SellerProfile,
@@ -394,3 +398,32 @@ async def test_addresses_crud_and_default_shipping(factory):
         assert [(a["id"], a["is_default_shipping"]) for a in listed] == [
             (first["id"], True)
         ]
+
+
+@pytest.mark.asyncio
+async def test_account_activity_purchases_and_bids(factory):
+    ids = await _seed(factory)
+    async with factory() as session:
+        from sqlalchemy import select
+        item = (await session.scalars(select(AuctionItem))).first()
+        session.add(Bid(item_id=item.id, bidder_id=ids["buyer"], amount=Decimal("550")))
+        order = Order(buyer_id=ids["buyer"], show_id=ids["show"],
+                      status=OrderStatus.PAID, total_amount=Decimal("550"),
+                      currency="INR")
+        session.add(order)
+        await session.flush()
+        session.add(OrderItem(order_id=order.id, auction_item_id=item.id,
+                              unit_price=Decimal("550"), quantity=1))
+        await session.commit()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/api/account/activity")).status_code == 401
+        headers, _ = await _headers(client, "buyer@twinn.live")
+        result = await client.get("/api/account/activity", headers=headers)
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert len(body["purchases"]) == 1
+        assert body["purchases"][0]["amount"] == "550.00"
+        assert len(body["bids"]) == 1
+        assert body["bids"][0]["amount"] == "550.00"
+        assert body["offers"] == []

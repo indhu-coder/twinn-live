@@ -1,3 +1,5 @@
+import base64
+import binascii
 import json
 import hmac
 import logging
@@ -6,11 +8,12 @@ import secrets
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, select, update
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -34,22 +37,38 @@ from app.models import (
     AuctionItem,
     AuctionItemStatus,
     Bid,
+    EscrowEntryType,
     EscrowLedger,
     EscrowStatus,
+    ListingType,
     Order,
     OrderItem,
     OrderStatus,
+    PaymentCapture,
+    PaymentMethod,
+    SellerFollow,
     SellerProfile,
+    ShippingPaidBy,
+    ShippingStatus,
     Show,
     ShowStatus,
     User,
 )
+from app.payments import (
+    PaymentGateway,
+    PaymentGatewayConfigurationError,
+    PaymentGatewayError,
+)
+from app.settlement import calculate_commission
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/shows")
 shipping_router = APIRouter(prefix="/api/webhooks")
+# Seller-scoped settings live outside /api/shows so "seller" can
+# never be parsed as a show id.
+seller_router = APIRouter(prefix="/api/seller")
 DEMO_SHOW_SLUG = "demo-show"
 DEMO_SHOW_TITLE = "Friday Collectibles Drop"
 
@@ -59,27 +78,162 @@ async def get_db() -> AsyncSession:
         yield session
 
 
+def _clean_image_url(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("image_url must be a string URL")
+    value = value.strip()
+    if not value:
+        return None
+    if not (value.startswith("https://") or value.startswith("http://") or value.startswith("/uploads/listings/")):
+        raise ValueError("image_url must start with http://, https:// or /uploads/listings/")
+    return value
+
+
+# Whatnot-style condition vocabulary; stored as a plain string.
+ListingCondition = Literal[
+    "new", "like_new", "very_good", "good", "fair", "poor"
+]
+ShippingPaidByLiteral = Literal["buyer", "seller", "free"]
+
+
 class AuctionItemInput(BaseModel):
+    """One show listing: auction, Buy It Now, or giveaway.
+
+    starting_price is the auction start price or the Buy It Now
+    price; giveaways are always 0. Shipping fields left as None
+    inherit the seller's shipping settings at creation time.
+    """
+
     title: str = Field(min_length=1, max_length=200)
     description: str | None = None
     image_url: str | None = Field(default=None, max_length=2048)
-    starting_price: Decimal = Field(gt=0)
+    image_urls: list[str] = Field(default_factory=list, max_length=8)
+    starting_price: Decimal = Field(default=Decimal("0.00"), ge=0)
+    min_increment: Decimal = Field(default=Decimal("1.00"), gt=0)
+    weight: Decimal = Field(default=Decimal("0.000"), ge=0)
+    listing_type: Literal["auction", "buy_now", "giveaway"] = "auction"
+    quantity: int = Field(default=1, ge=1, le=10_000)
+    condition: ListingCondition | None = None
+    category: str | None = Field(default=None, max_length=80)
+    shipping_profile_name: str | None = Field(default=None, max_length=80)
+    weight_grams: int | None = Field(default=None, ge=0, le=1_000_000)
+    shipping_cost_cents: int | None = Field(default=None, ge=0)
+    shipping_paid_by: ShippingPaidByLiteral | None = None
+    giveaway_followers_only: bool = False
+    giveaway_duration_seconds: int = Field(default=60, ge=10, le=600)
+    giveaway_eligibility: Literal["everyone", "followers", "buyers"] = "everyone"
+    sort_order: int | None = Field(default=None, ge=0)
 
     @field_validator("image_url", mode="before")
     @classmethod
     def _validate_image_url(cls, value):
+        return _clean_image_url(value)
+
+    @field_validator("image_urls", mode="before")
+    @classmethod
+    def _validate_image_urls(cls, value):
         if value is None:
-            return None
-        if not isinstance(value, str):
-            raise ValueError("image_url must be a string URL")
-        value = value.strip()
-        if not value:
-            return None
-        if not (value.startswith("https://") or value.startswith("http://")):
-            raise ValueError("image_url must start with http:// or https://")
+            return value
+        cleaned = [_clean_image_url(v) for v in value]
+        return [v for v in cleaned if v][:8]
+
+    @model_validator(mode="after")
+    def _validate_price_for_type(self):
+        if self.listing_type in ("auction", "buy_now") and self.starting_price <= 0:
+            raise ValueError(
+                f"{self.listing_type} listings need a price above 0"
+            )
+        if self.listing_type == "giveaway":
+            # A giveaway is free by definition; never charge for it.
+            self.starting_price = Decimal("0.00")
+        return self
+
+
+# Creating a listing in an existing show takes the same shape as a
+# listing inside ScheduleShowRequest.
+ListingCreateRequest = AuctionItemInput
+
+
+class ListingUpdateRequest(BaseModel):
+    """Partial listing edit; only fields sent are changed."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    image_url: str | None = Field(default=None, max_length=2048)
+    image_urls: list[str] = Field(default_factory=list, max_length=8)
+    starting_price: Decimal | None = Field(default=None, ge=0)
+    min_increment: Decimal | None = Field(default=None, gt=0)
+    weight: Decimal | None = Field(default=None, ge=0)
+    listing_type: Literal["auction", "buy_now", "giveaway"] | None = None
+    quantity: int | None = Field(default=None, ge=0, le=10_000)
+    condition: ListingCondition | None = None
+    category: str | None = Field(default=None, max_length=80)
+    shipping_profile_name: str | None = Field(default=None, max_length=80)
+    weight_grams: int | None = Field(default=None, ge=0, le=1_000_000)
+    shipping_cost_cents: int | None = Field(default=None, ge=0)
+    shipping_paid_by: ShippingPaidByLiteral | None = None
+    giveaway_followers_only: bool | None = None
+    giveaway_duration_seconds: int | None = Field(default=None, ge=10, le=600)
+    giveaway_eligibility: Literal["everyone", "followers", "buyers"] | None = None
+    sort_order: int | None = Field(default=None, ge=0)
+
+    @field_validator("image_url", mode="before")
+    @classmethod
+    def _validate_image_url(cls, value):
+        return _clean_image_url(value)
+
+    @field_validator("image_urls", mode="before")
+    @classmethod
+    def _validate_image_urls(cls, value):
+        if value is None:
+            return value
+        cleaned = [_clean_image_url(v) for v in value]
+        return [v for v in cleaned if v][:8]
+
+
+class ListingReorderRequest(BaseModel):
+    # Full queue order for the show (every listing exactly once).
+    item_ids: list[uuid.UUID] = Field(min_length=1)
+
+
+class ShippingSettingsUpdateRequest(BaseModel):
+    """Partial seller shipping-settings edit."""
+
+    shipping_profile_name: str | None = Field(
+        default=None, min_length=1, max_length=80
+    )
+    shipping_weight_grams: int | None = Field(
+        default=None, ge=0, le=1_000_000
+    )
+    shipping_cost_cents: int | None = Field(default=None, ge=0)
+    shipping_paid_by: ShippingPaidByLiteral | None = None
+    dispatch_days: int | None = Field(default=None, ge=0, le=60)
+    carrier: str | None = Field(default=None, max_length=80)
+
+    @field_validator("carrier", mode="before")
+    @classmethod
+    def _clean_carrier(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
         return value
-    min_increment: Decimal = Field(default=Decimal("1.00"), gt=0)
-    weight: Decimal = Field(default=Decimal("0.000"), ge=0)
+
+
+class BuyNowRequest(BaseModel):
+    quantity: int = Field(default=1, ge=1, le=100)
+    # Client-generated key so a retried tap cannot double-buy.
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+
+class GiveawayRunRequest(BaseModel):
+    # None = use the listing's giveaway_followers_only setting.
+    followers_only: bool | None = None
+
+
+class MarkShippedRequest(BaseModel):
+    carrier: str | None = Field(default=None, max_length=80)
+    tracking_id: str | None = Field(default=None, max_length=80)
 
 
 class ScheduleShowRequest(BaseModel):
@@ -99,6 +253,11 @@ class StartNextRequest(BaseModel):
 class GiveawayRequest(BaseModel):
     title: str = Field(default="Show giveaway", min_length=1, max_length=200)
     weight: Decimal = Field(default=Decimal("0.000"), ge=0)
+    # Set to run the giveaway from a prepared giveaway listing
+    # instead of creating an ad-hoc item from title/weight.
+    item_id: uuid.UUID | None = None
+    # None = listing setting (or everyone, for ad-hoc giveaways).
+    followers_only: bool | None = None
 
 
 class ShippingWebhookRequest(BaseModel):
@@ -159,6 +318,260 @@ async def _get_show_by_id_or_slug(db: AsyncSession, show_id: str) -> Show:
         raise HTTPException(status_code=404, detail="Show not found")
     return show
 
+
+
+async def _seller_profile_or_403(
+    db: AsyncSession, seller_id: uuid.UUID
+) -> SellerProfile:
+    seller = await db.get(SellerProfile, seller_id)
+    if seller is None:
+        raise HTTPException(status_code=403, detail="Seller account required")
+    return seller
+
+
+def _shipping_settings_payload(seller: SellerProfile) -> dict:
+    return {
+        "seller_id": str(seller.user_id),
+        "shipping_profile_name": seller.shipping_profile_name,
+        "shipping_weight_grams": seller.shipping_weight_grams,
+        "shipping_cost_cents": seller.shipping_cost_cents,
+        "shipping_cost": str(
+            (Decimal(seller.shipping_cost_cents) / 100).quantize(
+                Decimal("0.01")
+            )
+        ),
+        "shipping_paid_by": seller.shipping_paid_by,
+        "dispatch_days": seller.dispatch_days,
+        "carrier": seller.carrier,
+    }
+
+
+def _buyer_shipping_cents(item: AuctionItem) -> int:
+    """Shipping charged to the buyer for one unit of this listing."""
+    if item.shipping_paid_by == ShippingPaidBy.BUYER.value:
+        return item.shipping_cost_cents
+    return 0
+
+
+def _item_image_urls(item: AuctionItem) -> list[str]:
+    try:
+        urls = json.loads(item.image_urls) if getattr(item, "image_urls", None) else []
+    except (ValueError, TypeError):
+        urls = []
+    urls = [u for u in urls if isinstance(u, str) and u]
+    if item.image_url and item.image_url not in urls:
+        urls.insert(0, item.image_url)
+    return urls[:8]
+
+def _listing_fields(item: AuctionItem, currency: str | None = None) -> dict:
+    """Seller-studio listing + buyer shipping display fields."""
+    buyer_pays = _buyer_shipping_cents(item)
+    if item.shipping_paid_by == ShippingPaidBy.FREE.value:
+        label = "Free shipping"
+    elif item.shipping_paid_by == ShippingPaidBy.SELLER.value:
+        label = "Shipping paid by seller"
+    elif buyer_pays:
+        amount = (Decimal(buyer_pays) / 100).quantize(Decimal("0.01"))
+        label = f"+{amount} {currency} shipping" if currency else f"+{amount} shipping"
+    else:
+        label = "Free shipping"
+    return {
+        "listing_type": item.listing_type,
+        "quantity": item.quantity,
+        "quantity_available": item.quantity,
+        "is_available": bool(
+            item.status == AuctionItemStatus.DRAFT and item.quantity > 0
+        ),
+        "condition": item.condition,
+        "category": item.category,
+        "price": str(item.starting_price),
+        "buy_now_price": (
+            str(item.starting_price)
+            if item.listing_type == ListingType.BUY_NOW.value
+            else None
+        ),
+        "giveaway_followers_only": bool(item.giveaway_followers_only),
+        "giveaway_duration_seconds": int(getattr(item, "giveaway_duration_seconds", 60) or 60),
+        "giveaway_eligibility": getattr(item, "giveaway_eligibility", "everyone") or "everyone",
+        "image_urls": _item_image_urls(item),
+        "sort_order": item.sort_order,
+        "weight": str(item.weight),
+        "weight_grams": item.weight_grams,
+        "shipping_profile_name": item.shipping_profile_name,
+        "shipping_cost_cents": item.shipping_cost_cents,
+        "shipping_cost": str(
+            (Decimal(item.shipping_cost_cents) / 100).quantize(
+                Decimal("0.01")
+            )
+        ),
+        "shipping_paid_by": item.shipping_paid_by,
+        "shipping": {
+            "profile_name": item.shipping_profile_name,
+            "weight_grams": item.weight_grams,
+            "cost_cents": item.shipping_cost_cents,
+            "cost": str(
+                (Decimal(item.shipping_cost_cents) / 100).quantize(
+                    Decimal("0.01")
+                )
+            ),
+            "paid_by": item.shipping_paid_by,
+            "buyer_pays_cents": buyer_pays,
+            "buyer_pays": str(
+                (Decimal(buyer_pays) / 100).quantize(Decimal("0.01"))
+            ),
+            "label": label,
+        },
+    }
+
+
+def _listing_payload(
+    item: AuctionItem, currency: str | None = None
+) -> dict:
+    return {
+        "item_id": str(item.id),
+        "show_id": str(item.show_id),
+        "title": item.title,
+        "description": item.description,
+        "image_url": item.image_url,
+        "starting_price": str(item.starting_price),
+        "min_increment": str(item.min_increment),
+        "status": item.status.value,
+        "queue_position": item.queue_position,
+        **_listing_fields(item, currency),
+    }
+
+
+def _resolve_shipping(
+    *,
+    paid_by: str,
+    cost_cents: int,
+    cost_was_explicit: bool,
+) -> tuple[str, int]:
+    """Free shipping has no cost; reject a contradictory edit."""
+    if paid_by == ShippingPaidBy.FREE.value and cost_cents:
+        if cost_was_explicit:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "shipping_cost_cents must be 0 when shipping "
+                    "is free"
+                ),
+            )
+        cost_cents = 0
+    return paid_by, cost_cents
+
+
+def _new_listing_item(
+    show: Show,
+    seller: SellerProfile,
+    data: AuctionItemInput,
+    position: int,
+) -> AuctionItem:
+    """Build a listing, inheriting seller shipping defaults."""
+    if data.weight_grams is not None:
+        weight_grams = data.weight_grams
+    elif data.weight and data.weight > 0:
+        weight_grams = int((data.weight * 1000).to_integral_value())
+    else:
+        weight_grams = seller.shipping_weight_grams
+    paid_by, cost_cents = _resolve_shipping(
+        paid_by=data.shipping_paid_by or seller.shipping_paid_by,
+        cost_cents=(
+            data.shipping_cost_cents
+            if data.shipping_cost_cents is not None
+            else seller.shipping_cost_cents
+        ),
+        cost_was_explicit=data.shipping_cost_cents is not None,
+    )
+    sort_order = data.sort_order if data.sort_order is not None else position
+    return AuctionItem(
+        show_id=show.id,
+        title=data.title,
+        description=data.description,
+        image_url=(data.image_urls[0] if data.image_urls else data.image_url),
+        image_urls=json.dumps(data.image_urls or ([data.image_url] if data.image_url else [])),
+        starting_price=data.starting_price,
+        min_increment=data.min_increment,
+        weight=(Decimal(weight_grams) / 1000).quantize(Decimal("0.001")),
+        queue_position=sort_order,
+        sort_order=sort_order,
+        listing_type=data.listing_type,
+        quantity=data.quantity,
+        condition=data.condition,
+        category=(data.category or "").strip() or None,
+        shipping_profile_name=(
+            data.shipping_profile_name or seller.shipping_profile_name
+        ),
+        weight_grams=weight_grams,
+        shipping_cost_cents=cost_cents,
+        shipping_paid_by=paid_by,
+        giveaway_followers_only=data.giveaway_followers_only,
+        giveaway_duration_seconds=data.giveaway_duration_seconds,
+        giveaway_eligibility=("followers" if data.giveaway_followers_only else data.giveaway_eligibility),
+        status=AuctionItemStatus.DRAFT,
+    )
+
+
+async def _show_item_or_404(
+    db: AsyncSession, show: Show, item_id: str, *, lock: bool = False
+) -> AuctionItem:
+    try:
+        item_uuid = uuid.UUID(str(item_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Listing not found") from exc
+    query = select(AuctionItem).where(
+        AuctionItem.id == item_uuid, AuctionItem.show_id == show.id
+    )
+    if lock:
+        # populate_existing so a buyer queued behind another
+        # purchase re-reads the decremented quantity, not a stale
+        # identity-map copy.
+        query = query.with_for_update().execution_options(
+            populate_existing=True
+        )
+    item = await db.scalar(query)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    return item
+
+
+async def _bundle_order(
+    db: AsyncSession, *, buyer_id: uuid.UUID, show: Show
+) -> Order:
+    """The buyer's one bundled order for this show, created paid."""
+    order = await db.scalar(
+        select(Order)
+        .where(Order.buyer_id == buyer_id, Order.show_id == show.id)
+        .with_for_update()
+    )
+    if order is None:
+        order = Order(
+            buyer_id=buyer_id,
+            show_id=show.id,
+            status=OrderStatus.PAID,
+            total_amount=Decimal("0.00"),
+            currency=show.currency,
+            shipping_status=ShippingStatus.PENDING.value,
+        )
+        db.add(order)
+        await db.flush()
+    return order
+
+
+def _snapshot_shipping_on_order(
+    order: Order, item: AuctionItem, units: int
+) -> int:
+    """Accumulate the listing's shipping snapshot onto the order.
+
+    Returns the snapshot cents added. The order-level paid_by
+    keeps the first line's value when lines disagree; each order
+    line carries its own exact snapshot.
+    """
+    cents = item.shipping_cost_cents * units
+    order.shipping_cost_cents = (order.shipping_cost_cents or 0) + cents
+    if order.shipping_paid_by is None:
+        order.shipping_paid_by = item.shipping_paid_by
+    return cents
 
 
 def _normalize_settlement_status(value) -> str | None:
@@ -289,7 +702,12 @@ async def _item_payloads(
     """
     items = sorted(
         show.items,
-        key=lambda item: (item.queue_position, item.created_at, item.id),
+        key=lambda item: (
+            item.sort_order,
+            item.queue_position,
+            item.created_at,
+            item.id,
+        ),
     )
     # Settled order lines for SOLD items.
     final_prices: dict = {}
@@ -490,6 +908,7 @@ async def _item_payloads(
                 "auction_end_time_ms": (
                     state.get("end_time_ms") if is_state_item else None
                 ),
+                **_listing_fields(item, show.currency),
             }
         )
     return payloads
@@ -508,7 +927,12 @@ def _show_summary(
     """
     items = sorted(
         show.items,
-        key=lambda item: (item.queue_position, item.created_at, item.id),
+        key=lambda item: (
+            item.sort_order,
+            item.queue_position,
+            item.created_at,
+            item.id,
+        ),
     )
     # "Live" on a feed card means an item auction is running right
     # now. An ACTIVE row alone is not proof: the show may have ended,
@@ -573,6 +997,19 @@ def _show_summary(
         # show the Live pill without a number, never a fake count).
         "viewer_count": viewer_count if live_item is not None else None,
         "item_count": len(items),
+        "categories": sorted(
+            {item.category for item in items if item.category}
+        ),
+        "has_buy_now": any(
+            item.listing_type == ListingType.BUY_NOW.value
+            and item.quantity > 0
+            for item in items
+        ),
+        "has_giveaway": any(
+            item.listing_type == ListingType.GIVEAWAY.value
+            and item.quantity > 0
+            for item in items
+        ),
         # Titles let the feed match a show to every category its
         # items belong to (e.g. demo collectibles + Nike sneakers).
         "item_titles": [item.title for item in items],
@@ -588,6 +1025,7 @@ def _show_summary(
                 "image_url": live_item.image_url,
                 "starting_price": str(live_item.starting_price),
                 "status": live_item.status.value,
+                "listing_type": live_item.listing_type,
             }
             if live_item is not None
             else None
@@ -729,6 +1167,13 @@ async def get_show(
         # the pool a winner is picked from. None when unknown.
         "viewer_count": viewer_count,
         "giveaway_entries": viewer_count,
+        # Seller dispatch/carrier defaults; per-listing shipping
+        # (profile, weight, cost, paid_by) rides on each item.
+        "seller_shipping": (
+            _shipping_settings_payload(show.seller)
+            if show.seller is not None
+            else None
+        ),
         "items": items,
     }
 
@@ -740,9 +1185,7 @@ async def schedule_show(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     seller_id = _authenticated_user_id(user)
-    seller = await db.get(SellerProfile, seller_id)
-    if seller is None:
-        raise HTTPException(status_code=403, detail="Seller account required")
+    seller = await _seller_profile_or_403(db, seller_id)
     if body.starts_at is not None and body.starts_at.tzinfo is None:
         raise HTTPException(status_code=422, detail="starts_at must include a timezone")
 
@@ -757,17 +1200,7 @@ async def schedule_show(
     db.add(show)
     await db.flush()
     items = [
-        AuctionItem(
-            show_id=show.id,
-            title=item.title,
-            description=item.description,
-            image_url=item.image_url,
-            starting_price=item.starting_price,
-            min_increment=item.min_increment,
-            weight=item.weight,
-            queue_position=position,
-            status=AuctionItemStatus.DRAFT,
-        )
+        _new_listing_item(show, seller, item, position)
         for position, item in enumerate(body.items)
     ]
     db.add_all(items)
@@ -780,6 +1213,553 @@ async def schedule_show(
         # Titles let the feed match a show to every category its
         # items belong to (e.g. demo collectibles + Nike sneakers).
         "item_titles": [item.title for item in items],
+        "items": [
+            _listing_payload(item, show.currency) for item in items
+        ],
+    }
+
+
+@seller_router.get("/shipping-settings")
+async def get_seller_shipping_settings(
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """The seller's default shipping profile for new listings."""
+    seller = await _seller_profile_or_403(db, _authenticated_user_id(user))
+    return _shipping_settings_payload(seller)
+
+
+@seller_router.patch("/shipping-settings")
+async def update_seller_shipping_settings(
+    body: ShippingSettingsUpdateRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    seller = await _seller_profile_or_403(db, _authenticated_user_id(user))
+    fields = body.model_dump(exclude_unset=True)
+    paid_by, cost_cents = _resolve_shipping(
+        paid_by=fields.get("shipping_paid_by", seller.shipping_paid_by),
+        cost_cents=fields.get(
+            "shipping_cost_cents", seller.shipping_cost_cents
+        ),
+        cost_was_explicit="shipping_cost_cents" in fields
+        and "shipping_paid_by" not in fields,
+    )
+    if "image_urls" in fields and fields["image_urls"] is not None:
+        fields["image_url"] = fields["image_urls"][0] if fields["image_urls"] else None
+        fields["image_urls"] = json.dumps(fields["image_urls"])
+    if fields.get("giveaway_eligibility"):
+        fields["giveaway_followers_only"] = fields["giveaway_eligibility"] == "followers"
+    elif fields.get("giveaway_followers_only"):
+        fields["giveaway_eligibility"] = "followers"
+    for name, value in fields.items():
+        setattr(seller, name, value)
+    seller.shipping_paid_by = paid_by
+    seller.shipping_cost_cents = cost_cents
+    await db.commit()
+    return _shipping_settings_payload(seller)
+
+
+async def _ordered_show_items(db: AsyncSession, show: Show) -> list:
+    return list(
+        (
+            await db.scalars(
+                select(AuctionItem)
+                .where(AuctionItem.show_id == show.id)
+                .order_by(
+                    AuctionItem.sort_order,
+                    AuctionItem.queue_position,
+                    AuctionItem.created_at,
+                    AuctionItem.id,
+                )
+            )
+        ).all()
+    )
+
+
+LISTING_UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads" / "listings"
+LISTING_MAX_BYTES = 5 * 1024 * 1024
+_LISTING_TYPES = {
+    "image/png": ("png", (b"\x89PNG\r\n\x1a\n",)),
+    "image/jpeg": ("jpg", (b"\xff\xd8\xff",)),
+    "image/gif": ("gif", (b"GIF87a", b"GIF89a")),
+    "image/webp": ("webp", (b"RIFF",)),
+}
+
+class ListingImageUploadRequest(BaseModel):
+    content_type: str = Field(max_length=80)
+    data_base64: str = Field(min_length=1, max_length=8_000_000)
+
+@router.post("/listing-image", status_code=status.HTTP_201_CREATED)
+async def upload_listing_image(
+    body: ListingImageUploadRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Seller-only listing photo upload (camera capture or file)."""
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    spec = _LISTING_TYPES.get(body.content_type.strip().lower())
+    if spec is None:
+        raise HTTPException(status_code=422, detail="Listing photo must be PNG, JPEG, GIF or WebP")
+    extension, magics = spec
+    raw = body.data_base64.strip()
+    if raw.startswith("data:") and "," in raw:
+        raw = raw.split(",", 1)[1]
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid image data") from exc
+    if not data or len(data) > LISTING_MAX_BYTES:
+        raise HTTPException(status_code=422, detail="Listing photo must be 5 MB or smaller")
+    if not any(data.startswith(m) for m in magics) or (extension == "webp" and data[8:12] != b"WEBP"):
+        raise HTTPException(status_code=422, detail="File contents do not match an image")
+    LISTING_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"{seller_id.hex}-{secrets.token_hex(8)}.{extension}"
+    (LISTING_UPLOAD_DIR / filename).write_bytes(data)
+    return {"image_url": f"/uploads/listings/{filename}"}
+
+@router.post("/{show_id}/items", status_code=status.HTTP_201_CREATED)
+async def create_show_listing(
+    show_id: str,
+    body: ListingCreateRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Add an auction / Buy It Now / giveaway listing to a show."""
+    seller_id = _authenticated_user_id(user)
+    show = await _owned_show(db, show_id, seller_id, lock=True)
+    if show.status in (ShowStatus.ENDED, ShowStatus.CANCELLED):
+        raise HTTPException(
+            status_code=409,
+            detail="Listings cannot be added to an ended show",
+        )
+    seller = await _seller_profile_or_403(db, seller_id)
+    next_position = int(
+        await db.scalar(
+            select(func.coalesce(func.max(AuctionItem.sort_order), -1)).where(
+                AuctionItem.show_id == show.id
+            )
+        )
+        or 0
+    ) + 1
+    item = _new_listing_item(show, seller, body, next_position)
+    db.add(item)
+    await db.commit()
+    return _listing_payload(item, show.currency)
+
+
+@router.patch("/{show_id}/items/{item_id}")
+async def update_show_listing(
+    show_id: str,
+    item_id: str,
+    body: ListingUpdateRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Edit a draft listing (live/sold listings are frozen)."""
+    seller_id = _authenticated_user_id(user)
+    show = await _owned_show(db, show_id, seller_id)
+    item = await _show_item_or_404(db, show, item_id, lock=True)
+    if item.status != AuctionItemStatus.DRAFT:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Only draft listings can be edited (this one is {item.status.value})",
+        )
+    fields = body.model_dump(exclude_unset=True)
+    if not fields:
+        return _listing_payload(item, show.currency)
+    has_orders = (
+        await db.scalar(
+            select(func.count())
+            .select_from(OrderItem)
+            .where(OrderItem.auction_item_id == item.id)
+        )
+        or 0
+    ) > 0
+    has_bids = (
+        await db.scalar(
+            select(func.count())
+            .select_from(Bid)
+            .where(Bid.item_id == item.id)
+        )
+        or 0
+    ) > 0
+    # Once money/bids reference a listing its identity and price
+    # are part of the record; shipping/title fixes stay allowed.
+    if (has_orders or has_bids) and (
+        fields.get("listing_type", item.listing_type) != item.listing_type
+        or (
+            "starting_price" in fields
+            and fields["starting_price"] != item.starting_price
+        )
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Listing type and price cannot change after a sale, "
+                "giveaway award, or bid"
+            ),
+        )
+    new_type = fields.get("listing_type", item.listing_type)
+    new_price = fields.get("starting_price", item.starting_price)
+    if new_type in ("auction", "buy_now") and (
+        new_price is None or new_price <= 0
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{new_type} listings need a price above 0",
+        )
+    if new_type == "giveaway":
+        fields["starting_price"] = Decimal("0.00")
+    paid_by, cost_cents = _resolve_shipping(
+        paid_by=fields.get("shipping_paid_by", item.shipping_paid_by),
+        cost_cents=fields.get(
+            "shipping_cost_cents", item.shipping_cost_cents
+        ),
+        cost_was_explicit="shipping_cost_cents" in fields
+        and "shipping_paid_by" not in fields,
+    )
+    fields["shipping_paid_by"] = paid_by
+    fields["shipping_cost_cents"] = cost_cents
+    if "category" in fields:
+        fields["category"] = (fields["category"] or "").strip() or None
+    # Keep legacy kg weight and weight_grams in sync either way.
+    if fields.get("weight_grams") is not None:
+        fields["weight"] = (
+            Decimal(fields["weight_grams"]) / 1000
+        ).quantize(Decimal("0.001"))
+    elif fields.get("weight") is not None:
+        fields["weight_grams"] = int(
+            (fields["weight"] * 1000).to_integral_value()
+        )
+    if fields.get("sort_order") is not None:
+        fields["queue_position"] = fields["sort_order"]
+    if "image_urls" in fields and fields["image_urls"] is not None:
+        fields["image_url"] = fields["image_urls"][0] if fields["image_urls"] else None
+        fields["image_urls"] = json.dumps(fields["image_urls"])
+    if fields.get("giveaway_eligibility"):
+        fields["giveaway_followers_only"] = fields["giveaway_eligibility"] == "followers"
+    elif fields.get("giveaway_followers_only"):
+        fields["giveaway_eligibility"] = "followers"
+    for name, value in fields.items():
+        if value is not None or name in (
+            "description",
+            "image_url",
+            "condition",
+            "category",
+            "shipping_profile_name",
+        ):
+            setattr(item, name, value)
+    await db.commit()
+    return _listing_payload(item, show.currency)
+
+
+@router.delete("/{show_id}/items/{item_id}")
+async def delete_show_listing(
+    show_id: str,
+    item_id: str,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Delete a draft listing with no sales/bids; renumber queue."""
+    seller_id = _authenticated_user_id(user)
+    show = await _owned_show(db, show_id, seller_id, lock=True)
+    item = await _show_item_or_404(db, show, item_id, lock=True)
+    if item.status != AuctionItemStatus.DRAFT:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Only draft listings can be deleted (this one is {item.status.value})",
+        )
+    blockers = (
+        await db.scalar(
+            select(func.count())
+            .select_from(OrderItem)
+            .where(OrderItem.auction_item_id == item.id)
+        )
+        or 0
+    ) + (
+        await db.scalar(
+            select(func.count())
+            .select_from(Bid)
+            .where(Bid.item_id == item.id)
+        )
+        or 0
+    )
+    if blockers:
+        raise HTTPException(
+            status_code=409,
+            detail="Listings with sales, giveaway awards, or bids cannot be deleted",
+        )
+    deleted_id = str(item.id)
+    await db.delete(item)
+    await db.flush()
+    remaining = await _ordered_show_items(db, show)
+    for position, remaining_item in enumerate(remaining):
+        remaining_item.sort_order = position
+        remaining_item.queue_position = position
+    await db.commit()
+    return {
+        "deleted_item_id": deleted_id,
+        "show_id": str(show.id),
+        "items": [
+            _listing_payload(entry, show.currency) for entry in remaining
+        ],
+    }
+
+
+@router.post("/{show_id}/items/reorder")
+async def reorder_show_listings(
+    show_id: str,
+    body: ListingReorderRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Set the full queue order (every listing exactly once)."""
+    seller_id = _authenticated_user_id(user)
+    show = await _owned_show(db, show_id, seller_id, lock=True)
+    items = await _ordered_show_items(db, show)
+    by_id = {item.id: item for item in items}
+    if len(body.item_ids) != len(items) or set(body.item_ids) != set(by_id):
+        raise HTTPException(
+            status_code=422,
+            detail="item_ids must list every listing in the show exactly once",
+        )
+    ordered = []
+    for position, item_id in enumerate(body.item_ids):
+        item = by_id[item_id]
+        item.sort_order = position
+        item.queue_position = position
+        ordered.append(item)
+    await db.commit()
+    return {
+        "show_id": str(show.id),
+        "items": [
+            _listing_payload(item, show.currency) for item in ordered
+        ],
+    }
+
+
+@router.post("/{show_id}/items/{item_id}/buy-now", status_code=status.HTTP_201_CREATED)
+async def buy_now_listing(
+    show_id: str,
+    item_id: str,
+    body: BuyNowRequest,
+    request: Request,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Buy a Buy It Now listing during a live show.
+
+    Payment goes through the same gateway as auction settlement:
+    a verified payment method in the show currency is required,
+    and the fake demo capture only happens under
+    PAYMENTS_DEMO_MODE with demo placeholder methods (labelled
+    `demo: true` in the response — no real money moves). Buyer-paid
+    shipping is charged per unit and snapshotted on the order.
+    """
+    buyer_id = _authenticated_user_id(user)
+    show = await _get_show_by_id_or_slug(db, show_id)
+    if show.seller_id == buyer_id:
+        raise HTTPException(
+            status_code=409, detail="Sellers cannot buy their own listings"
+        )
+    item = await _show_item_or_404(db, show, item_id, lock=True)
+    if item.listing_type != ListingType.BUY_NOW.value:
+        raise HTTPException(
+            status_code=409, detail="This listing is not a Buy It Now listing"
+        )
+    idempotency_key = (
+        f"buy_now:{item.id}:{buyer_id}:{body.idempotency_key}"
+        if body.idempotency_key
+        else f"buy_now:{item.id}:{buyer_id}:{uuid.uuid4()}"
+    )
+    if body.idempotency_key:
+        existing = await db.scalar(
+            select(EscrowLedger).where(
+                EscrowLedger.idempotency_key == idempotency_key
+            )
+        )
+        if existing is not None:
+            order = await db.get(Order, existing.order_id)
+            return {
+                "show_id": str(show.id),
+                "item_id": str(item.id),
+                "order_id": str(existing.order_id),
+                "buyer_id": str(buyer_id),
+                "quantity": body.quantity,
+                "quantity_remaining": item.quantity,
+                "unit_price": str(item.starting_price),
+                "total_amount": str(order.total_amount) if order else None,
+                "currency": show.currency,
+                "shipping_cost_cents": (
+                    order.shipping_cost_cents if order else None
+                ),
+                "shipping_paid_by": (
+                    order.shipping_paid_by if order else None
+                ),
+                "shipping_status": (
+                    order.shipping_status if order else None
+                ),
+                "idempotent_replay": True,
+                "payment": {"status": "succeeded", "demo": None},
+            }
+    if show.status != ShowStatus.LIVE:
+        raise HTTPException(
+            status_code=409,
+            detail="Buy It Now is available during a live show",
+        )
+    if item.status != AuctionItemStatus.DRAFT or item.quantity < body.quantity:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Sold out"
+                if item.quantity <= 0
+                else f"Only {item.quantity} left"
+            ),
+        )
+    buyer = await db.get(User, buyer_id)
+    if buyer is None or not buyer.is_active:
+        raise HTTPException(status_code=403, detail="Active account required")
+    payment_method = await db.scalar(
+        select(PaymentMethod)
+        .where(
+            PaymentMethod.user_id == buyer_id,
+            PaymentMethod.currency == show.currency,
+            PaymentMethod.verified.is_(True),
+        )
+        .order_by(
+            PaymentMethod.is_default.desc(), PaymentMethod.verified_at.desc()
+        )
+    )
+    if payment_method is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Add a verified {show.currency} payment method "
+                "before buying"
+            ),
+        )
+    seller = await db.get(SellerProfile, show.seller_id)
+    subtotal = (item.starting_price * body.quantity).quantize(
+        Decimal("0.01")
+    )
+    buyer_shipping_cents = _buyer_shipping_cents(item) * body.quantity
+    total = subtotal + (Decimal(buyer_shipping_cents) / 100)
+    try:
+        capture = await PaymentGateway().capture(
+            provider=payment_method.provider,
+            payment_method_id=payment_method.provider_payment_method_id,
+            customer_id=payment_method.provider_customer_id,
+            amount=total,
+            currency=show.currency,
+            idempotency_key=idempotency_key,
+            seller_account_id=seller.payout_account_id if seller else None,
+            customer_email=buyer.email,
+        )
+    except PaymentGatewayConfigurationError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except (PaymentGatewayError, ValueError) as exc:
+        await db.rollback()
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+
+    item.quantity -= body.quantity
+    if item.quantity <= 0:
+        item.quantity = 0
+        item.status = AuctionItemStatus.SOLD
+    order = await _bundle_order(db, buyer_id=buyer_id, show=show)
+    order.total_amount = (order.total_amount or Decimal("0.00")) + total
+    order.status = OrderStatus.PAID
+    shipping_snapshot_cents = _snapshot_shipping_on_order(
+        order, item, body.quantity
+    )
+    db.add(
+        OrderItem(
+            order_id=order.id,
+            auction_item_id=item.id,
+            unit_price=item.starting_price,
+            quantity=body.quantity,
+            shipping_cost_cents=shipping_snapshot_cents,
+        )
+    )
+    db.add(
+        PaymentCapture(
+            auction_item_id=item.id,
+            winner_id=buyer_id,
+            payment_method_id=payment_method.id,
+            idempotency_key=idempotency_key,
+            provider=payment_method.provider,
+            amount=total,
+            currency=show.currency,
+            status="succeeded",
+            provider_payment_id=capture.payment_id,
+        )
+    )
+    commission, seller_net = calculate_commission(subtotal)
+    db.add(
+        EscrowLedger(
+            order_id=order.id,
+            auction_item_id=item.id,
+            entry_type=EscrowEntryType.HOLD,
+            amount=subtotal,
+            currency=show.currency,
+            platform_commission=commission,
+            seller_net=seller_net,
+            status=EscrowStatus.HELD,
+            idempotency_key=idempotency_key,
+        )
+    )
+    await db.commit()
+
+    demo_payment = capture.payment_id.startswith("demo_capture_")
+    redis = _redis_client(request)
+    if redis is not None:
+        try:
+            await redis.publish(
+                f"auction:{show.id}:updates",
+                json.dumps(
+                    {
+                        "type": "BUY_NOW",
+                        "show_id": str(show.id),
+                        "item_id": str(item.id),
+                        "title": item.title,
+                        "buyer_id": str(buyer_id),
+                        "quantity": body.quantity,
+                        "quantity_remaining": item.quantity,
+                    },
+                    separators=(",", ":"),
+                ),
+            )
+        except Exception:
+            logger.exception("Failed to publish BUY_NOW for %s", item.id)
+    return {
+        "show_id": str(show.id),
+        "item_id": str(item.id),
+        "order_id": str(order.id),
+        "buyer_id": str(buyer_id),
+        "quantity": body.quantity,
+        "quantity_remaining": item.quantity,
+        "unit_price": str(item.starting_price),
+        "subtotal": str(subtotal),
+        "shipping_cost_cents": shipping_snapshot_cents,
+        "buyer_shipping_cents": buyer_shipping_cents,
+        "shipping_paid_by": item.shipping_paid_by,
+        "shipping_status": order.shipping_status,
+        "total_amount": str(total),
+        "order_total_amount": str(order.total_amount),
+        "currency": show.currency,
+        "idempotent_replay": False,
+        "payment": {
+            "provider": payment_method.provider,
+            "status": "succeeded",
+            "demo": demo_payment,
+            "note": (
+                "Demo payment — no real money moved"
+                if demo_payment
+                else None
+            ),
+        },
     }
 
 
@@ -955,10 +1935,22 @@ async def start_next_auction_item(
             raise HTTPException(
                 status_code=404, detail="Auction item not found for this show"
             )
+        if item.listing_type != ListingType.AUCTION.value:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"{item.listing_type} listings cannot be pinned "
+                    "as auctions"
+                ),
+            )
         if item.status != AuctionItemStatus.DRAFT:
             raise HTTPException(
                 status_code=409,
                 detail=f"Auction item is {item.status.value}, not draft",
+            )
+        if item.quantity <= 0:
+            raise HTTPException(
+                status_code=409, detail="Auction item is out of stock"
             )
     else:
         item = await db.scalar(
@@ -966,8 +1958,13 @@ async def start_next_auction_item(
             .where(
                 AuctionItem.show_id == show.id,
                 AuctionItem.status == AuctionItemStatus.DRAFT,
+                # Buy It Now / giveaway listings sit in the same
+                # queue but are never auctioned.
+                AuctionItem.listing_type == ListingType.AUCTION.value,
+                AuctionItem.quantity > 0,
             )
             .order_by(
+                AuctionItem.sort_order,
                 AuctionItem.queue_position,
                 AuctionItem.created_at,
                 AuctionItem.id,
@@ -1063,12 +2060,28 @@ async def start_next_auction_item(
         "starting_price": str(item.starting_price),
         "min_increment": str(item.min_increment),
         "weight": str(item.weight),
+        **_listing_fields(item, show.currency),
         "auction": state,
         "previous_settlements": previous_settlements,
     }
 
 
-async def select_giveaway_viewer(redis, show_id: str, seller_id: uuid.UUID, db: AsyncSession) -> uuid.UUID:
+async def select_giveaway_viewer(
+    redis,
+    show_id: str,
+    seller_id: uuid.UUID,
+    db: AsyncSession,
+    *,
+    followers_only: bool = False,
+    eligibility: str = "everyone",
+    since=None,
+) -> uuid.UUID:
+    """Pick a random present, active viewer (optionally followers).
+
+    Presence is the Redis set the auction socket maintains; the
+    seller is never eligible. With followers_only, only viewers
+    following this seller (seller_follows) can win.
+    """
     candidates: set[uuid.UUID] = set()
     for candidate in await redis.smembers(f"show:{show_id}:presence"):
         try:
@@ -1081,18 +2094,35 @@ async def select_giveaway_viewer(redis, show_id: str, seller_id: uuid.UUID, db: 
     if not candidates:
         raise HTTPException(status_code=409, detail="No active viewers are available")
 
-    active_users = list(
-        (
-            await db.scalars(
-                select(User.id).where(
-                    User.id.in_(candidates),
-                    User.is_active.is_(True),
-                )
-            )
-        ).all()
+    query = select(User.id).where(
+        User.id.in_(candidates),
+        User.is_active.is_(True),
     )
+    if followers_only or eligibility == "followers":
+        query = query.join(
+            SellerFollow,
+            (SellerFollow.follower_id == User.id)
+            & (SellerFollow.seller_id == seller_id),
+        )
+    if eligibility == "buyers":
+        # Buyer giveaway: only purchasers in this show after the
+        # giveaway listing was created (video rule).
+        query = query.join(Order, Order.buyer_id == User.id).where(
+            Order.show_id == uuid.UUID(str(show_id)),
+            Order.status == OrderStatus.PAID,
+        )
+        if since is not None:
+            query = query.where(Order.created_at >= since)
+    active_users = list((await db.scalars(query)).all())
     if not active_users:
-        raise HTTPException(status_code=409, detail="No active viewers are available")
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "No eligible viewers are watching right now"
+                if followers_only
+                else "No active viewers are available"
+            ),
+        )
     return secrets.choice(active_users)
 
 
@@ -1104,62 +2134,165 @@ async def run_giveaway(
     user: dict = Depends(get_authenticated_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    """Run a giveaway, from a prepared listing or ad hoc.
+
+    With body.item_id the prepared giveaway listing is awarded
+    (quantity decrements; followers-only from the listing unless
+    overridden). Without it, the legacy ad-hoc item is created
+    from title/weight. The winner's bundled order gets a 0.00
+    line plus the listing's shipping snapshot; buyer-paid
+    shipping is reported as due, never silently charged.
+    """
     seller_id = _authenticated_user_id(user)
     show = await _owned_show(db, show_id, seller_id, lock=True)
     if show.status != ShowStatus.LIVE:
         raise HTTPException(status_code=409, detail="Giveaways are available during a live show")
 
-    winner_id = await select_giveaway_viewer(request.app.state.redis, str(show.id), seller_id, db)
-    item = AuctionItem(
-        show_id=show.id,
-        title=body.title,
-        starting_price=Decimal("0.00"),
-        min_increment=Decimal("0.01"),
-        weight=body.weight,
-        status=AuctionItemStatus.SOLD,
-    )
-    db.add(item)
-    await db.flush()
-    order = await db.scalar(
-        select(Order)
-        .where(Order.buyer_id == winner_id, Order.show_id == show.id)
-        .with_for_update()
-    )
-    if order is None:
-        order = Order(
-            buyer_id=winner_id,
-            show_id=show.id,
-            status=OrderStatus.PAID,
-            total_amount=Decimal("0.00"),
-            currency=show.currency,
+    if body.item_id is not None:
+        item = await _show_item_or_404(db, show, str(body.item_id), lock=True)
+        if item.listing_type != ListingType.GIVEAWAY.value:
+            raise HTTPException(
+                status_code=409,
+                detail="This listing is not a giveaway listing",
+            )
+        if item.status != AuctionItemStatus.DRAFT or item.quantity <= 0:
+            raise HTTPException(
+                status_code=409, detail="This giveaway has already been awarded"
+            )
+        followers_only = (
+            body.followers_only
+            if body.followers_only is not None
+            else bool(item.giveaway_followers_only)
         )
-        db.add(order)
+    else:
+        seller = await _seller_profile_or_403(db, seller_id)
+        weight_grams = int((body.weight * 1000).to_integral_value())
+        next_position = int(
+            await db.scalar(
+                select(
+                    func.coalesce(func.max(AuctionItem.sort_order), -1)
+                ).where(AuctionItem.show_id == show.id)
+            )
+            or 0
+        ) + 1
+        item = AuctionItem(
+            show_id=show.id,
+            title=body.title,
+            starting_price=Decimal("0.00"),
+            min_increment=Decimal("0.01"),
+            weight=body.weight,
+            weight_grams=weight_grams or seller.shipping_weight_grams,
+            listing_type=ListingType.GIVEAWAY.value,
+            quantity=1,
+            shipping_profile_name=seller.shipping_profile_name,
+            shipping_cost_cents=seller.shipping_cost_cents,
+            shipping_paid_by=seller.shipping_paid_by,
+            giveaway_followers_only=bool(body.followers_only),
+            sort_order=next_position,
+            queue_position=next_position,
+            status=AuctionItemStatus.DRAFT,
+        )
+        db.add(item)
         await db.flush()
-    db.add(OrderItem(order_id=order.id, auction_item_id=item.id, unit_price=Decimal("0.00")))
-    await db.commit()
-    await request.app.state.redis.publish(
-        f"auction:{show.id}:updates",
-        json.dumps(
-            {
-                "type": "GIVEAWAY",
-                "show_id": str(show.id),
-                "winner_id": str(winner_id),
-                "item_id": str(item.id),
-                "title": item.title,
-            },
-            separators=(",", ":"),
-        ),
+        followers_only = bool(body.followers_only)
+
+    winner_id = await select_giveaway_viewer(
+        request.app.state.redis,
+        str(show.id),
+        seller_id,
+        db,
+        followers_only=followers_only,
+        eligibility=(getattr(item, "giveaway_eligibility", "everyone") or "everyone"),
+        since=item.created_at,
     )
+    item.quantity -= 1
+    if item.quantity <= 0:
+        item.quantity = 0
+        item.status = AuctionItemStatus.SOLD
+    order = await _bundle_order(db, buyer_id=winner_id, show=show)
+    shipping_snapshot_cents = _snapshot_shipping_on_order(order, item, 1)
+    db.add(
+        OrderItem(
+            order_id=order.id,
+            auction_item_id=item.id,
+            unit_price=Decimal("0.00"),
+            quantity=1,
+            shipping_cost_cents=shipping_snapshot_cents,
+        )
+    )
+    winner = await db.get(User, winner_id)
+    await db.commit()
+    try:
+        await request.app.state.redis.publish(
+            f"auction:{show.id}:updates",
+            json.dumps(
+                {
+                    "type": "GIVEAWAY",
+                    "show_id": str(show.id),
+                    "winner_id": str(winner_id),
+                    "winner_name": safe_winner_name(winner.display_name, winner.email) if winner else None,
+                    "winner_avatar_url": winner.avatar_url if winner else None,
+                    "item_id": str(item.id),
+                    "title": item.title,
+                    "quantity_remaining": item.quantity,
+                },
+                separators=(",", ":"),
+            ),
+        )
+    except Exception:
+        logger.exception("Failed to publish GIVEAWAY for %s", item.id)
 
     return {
         "show_id": str(show.id),
         "winner_id": str(winner_id),
+        "winner_name": (
+            safe_winner_name(winner.display_name, winner.email)
+            if winner is not None
+            else None
+        ),
         "item_id": str(item.id),
         "title": item.title,
+        "listing_type": item.listing_type,
         "unit_price": "0.00",
         "weight": str(item.weight),
+        "weight_grams": item.weight_grams,
+        "quantity_remaining": item.quantity,
+        "followers_only": followers_only,
+        "shipping_cost_cents": shipping_snapshot_cents,
+        "shipping_paid_by": item.shipping_paid_by,
+        "shipping_due_cents": _buyer_shipping_cents(item),
+        "shipping_status": order.shipping_status,
         "order_id": str(order.id),
     }
+
+
+@router.post(
+    "/{show_id}/items/{item_id}/giveaway/run",
+    status_code=status.HTTP_201_CREATED,
+)
+async def run_giveaway_listing(
+    show_id: str,
+    item_id: str,
+    request: Request,
+    body: GiveawayRunRequest | None = None,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Award a prepared giveaway listing to a random viewer."""
+    try:
+        item_uuid = uuid.UUID(item_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Listing not found") from exc
+    return await run_giveaway(
+        show_id,
+        GiveawayRequest(
+            item_id=item_uuid,
+            followers_only=body.followers_only if body else None,
+        ),
+        request,
+        user,
+        db,
+    )
 
 
 async def _end_show(db: AsyncSession, request: Request, show: Show) -> dict:
@@ -1445,6 +2578,10 @@ async def get_show_orders(
             "currency": show.currency,
             "settlement_status": item["settlement_status"],
             "retryable": True,
+            "listing_type": item["listing_type"],
+            "shipping_cost_cents": item["shipping_cost_cents"],
+            "shipping_paid_by": item["shipping_paid_by"],
+            "shipping_status": ShippingStatus.PENDING.value,
         }
         for item in payloads
         if item["settlement_status"] in ("pending", "failed")
@@ -1467,13 +2604,33 @@ async def get_show_orders(
                 "combined_weight": str(
                     sum((item.auction_item.weight for item in order.items), Decimal("0.000"))
                 ),
+                "combined_weight_grams": sum(
+                    item.auction_item.weight_grams * item.quantity
+                    for item in order.items
+                ),
+                "shipping_status": order.shipping_status,
+                "shipping_cost_cents": order.shipping_cost_cents,
+                "shipping_cost": str(
+                    (Decimal(order.shipping_cost_cents) / 100).quantize(
+                        Decimal("0.01")
+                    )
+                ),
+                "shipping_paid_by": order.shipping_paid_by,
+                "shipped_at": (
+                    order.shipped_at.isoformat() if order.shipped_at else None
+                ),
                 "items": [
                     {
                         "item_id": str(item.auction_item.id),
                         "title": item.auction_item.title,
                         "image_url": item.auction_item.image_url,
                         "unit_price": str(item.unit_price),
+                        "quantity": item.quantity,
+                        "listing_type": item.auction_item.listing_type,
                         "weight": str(item.auction_item.weight),
+                        "weight_grams": item.auction_item.weight_grams,
+                        "shipping_cost_cents": item.shipping_cost_cents,
+                        "shipping_paid_by": item.auction_item.shipping_paid_by,
                     }
                     for item in order.items
                 ],
@@ -1509,13 +2666,81 @@ async def generate_shipping_label(
         raise HTTPException(status_code=404, detail="Order not found")
     if order.status != OrderStatus.PAID:
         raise HTTPException(status_code=409, detail="Only paid orders can be shipped")
+    seller = await db.get(SellerProfile, seller_id)
     if order.shipping_tracking_id is None:
         order.shipping_tracking_id = f"SHIPPO-{uuid.uuid4().hex[:20].upper()}"
-        await db.commit()
+    if order.shipping_status == ShippingStatus.PENDING.value:
+        order.shipping_status = ShippingStatus.LABEL_CREATED.value
+    await db.commit()
     return {
         "order_id": str(order.id),
-        "carrier": "mock-shippo",
+        # Prototype label: no real carrier label is purchased.
+        "carrier": (seller.carrier if seller else None) or "mock-shippo",
         "tracking_id": order.shipping_tracking_id,
+        "shipping_status": order.shipping_status,
+        "shipping_cost_cents": order.shipping_cost_cents,
+        "shipping_paid_by": order.shipping_paid_by,
+        "prototype": True,
+    }
+
+
+@router.post("/{show_id}/orders/{order_id}/ship")
+async def mark_order_shipped(
+    show_id: str,
+    order_id: str,
+    body: MarkShippedRequest | None = None,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Mark a paid order shipped (prototype fulfilment).
+
+    Generates a prototype tracking id when the seller does not
+    supply one; no real carrier shipment is created.
+    """
+    seller_id = _authenticated_user_id(user)
+    show = await _owned_show(db, show_id, seller_id)
+    try:
+        order_uuid = uuid.UUID(order_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Order not found") from exc
+    order = await db.scalar(
+        select(Order)
+        .where(Order.id == order_uuid, Order.show_id == show.id)
+        .with_for_update()
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != OrderStatus.PAID:
+        raise HTTPException(status_code=409, detail="Only paid orders can be shipped")
+    if order.shipping_status in (
+        ShippingStatus.SHIPPED.value,
+        ShippingStatus.DELIVERED.value,
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Order is already {order.shipping_status}",
+        )
+    seller = await db.get(SellerProfile, seller_id)
+    if body and body.tracking_id:
+        order.shipping_tracking_id = body.tracking_id.strip()
+    elif order.shipping_tracking_id is None:
+        order.shipping_tracking_id = f"SHIPPO-{uuid.uuid4().hex[:20].upper()}"
+    order.shipping_status = ShippingStatus.SHIPPED.value
+    order.shipped_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {
+        "order_id": str(order.id),
+        "carrier": (
+            (body.carrier if body else None)
+            or (seller.carrier if seller else None)
+            or "mock-shippo"
+        ),
+        "tracking_id": order.shipping_tracking_id,
+        "shipping_status": order.shipping_status,
+        "shipped_at": order.shipped_at.isoformat(),
+        "shipping_cost_cents": order.shipping_cost_cents,
+        "shipping_paid_by": order.shipping_paid_by,
+        "prototype": True,
     }
 
 
@@ -1527,6 +2752,9 @@ async def release_escrow_for_tracking_id(
     )
     if order is None:
         return None, 0
+    order.shipping_status = ShippingStatus.DELIVERED.value
+    if order.shipped_at is None:
+        order.shipped_at = datetime.now(timezone.utc)
     result = await db.execute(
         update(EscrowLedger)
         .where(
@@ -1560,6 +2788,7 @@ async def shipping_webhook(
         "order_id": str(order.id),
         "tracking_id": body.tracking_id,
         "status": body.status,
+        "shipping_status": order.shipping_status,
         "released_entries": released_count,
     }
 

@@ -15,10 +15,15 @@ from app.auction.engine import AuctionEngine
 from app.admin import router as admin_router
 from app.notifications import router as follows_router
 from app.auth import AVATAR_UPLOAD_DIR, router as auth_router
+from app.shows import LISTING_UPLOAD_DIR
 from app.config import FREE_SINGLE_SERVICE
 from app.payment_api import router as payments_router
 from app.payments import PaymentGateway
-from app.shows import router as shows_router, shipping_router
+from app.shows import (
+    router as shows_router,
+    seller_router,
+    shipping_router,
+)
 from fastapi.middleware.cors import CORSMiddleware
 
 logger = logging.getLogger(__name__)
@@ -80,6 +85,7 @@ app.include_router(auth_router)
 app.include_router(auction_router)
 app.include_router(payments_router)
 app.include_router(shows_router)
+app.include_router(seller_router)
 app.include_router(shipping_router)
 
 # Uploaded profile pictures (backend/uploads/avatars). Created on
@@ -89,6 +95,12 @@ app.mount(
     "/uploads/avatars",
     StaticFiles(directory=str(AVATAR_UPLOAD_DIR)),
     name="avatars",
+)
+LISTING_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/uploads/listings",
+    StaticFiles(directory=str(LISTING_UPLOAD_DIR)),
+    name="listings",
 )
 
 

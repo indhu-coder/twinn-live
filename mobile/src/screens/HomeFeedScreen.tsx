@@ -256,25 +256,20 @@ export function HomeFeedScreen({
             {
               label: "Messages",
               icon: "✉",
-              onPress: () => router.replace("/activity" as never),
+              onPress: () => router.push("/profile" as never),
             },
             {
               label: "Notifications",
               icon: "🔔",
-              onPress: () =>
-                showToast(
-                  liveCount > 0
-                    ? `${liveCount} show${liveCount === 1 ? "" : "s"} live now`
-                    : "No shows live right now",
-                ),
+onPress: () => router.push("/notification-settings" as never),
             },
             {
               label: "Giveaways",
               icon: "🎁",
               onPress: () =>
-                demoShow
+                demoShow?.items.some((item) => item.listing_type === "giveaway")
                   ? openShow(demoShow.show_id)
-                  : showToast("Join a live show for giveaways"),
+                  : showToast("No giveaway running right now"),
             },
           ].map((entry) => (
             <Pressable
@@ -872,7 +867,7 @@ const styles = StyleSheet.create({
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   showCard: {
     flexGrow: 1,
-    maxWidth: 460,
+    maxWidth: "48.5%",
     gap: 6,
     borderWidth: 1,
     borderColor: colors.homeBorder,
@@ -968,7 +963,7 @@ const styles = StyleSheet.create({
   clearButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center" },
   clearButtonText: { color: colors.onYellow, fontSize: 14, fontWeight: "700", lineHeight: 24 },
   resultCount: { color: colors.homeMuted, fontSize: 11, fontWeight: "700" },
-  saveOverlay: { position: "absolute", top: 6, right: 6, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.overlay, alignItems: "center", justifyContent: "center" },
+  saveOverlay: { position: "absolute", top: 6, right: 6, width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(0,0,0,.45)", alignItems: "center", justifyContent: "center" },
   saveOverlayText: { color: colors.shopPink, fontSize: 13, fontWeight: "700" },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
   tag: { backgroundColor: colors.homeSurfaceRaised, borderRadius: radii.pill, paddingHorizontal: 7, paddingVertical: 2 },

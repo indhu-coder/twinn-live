@@ -2,6 +2,7 @@ import { createElement, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { ImageStyle, StyleProp, ViewStyle } from "react-native";
 
+import { getApiBaseUrl } from "../api";
 import { colors, radii } from "../theme";
 
 type Props = {
@@ -26,7 +27,8 @@ type Props = {
  */
 export function ItemImage({ imageUrl, title, style, height = 140, square = false }: Props) {
   const [failed, setFailed] = useState(false);
-  const uri = imageUrl?.trim() ? imageUrl.trim() : null;
+  const raw = imageUrl?.trim() ? imageUrl.trim() : null;
+  const uri = raw?.startsWith("/") ? `${getApiBaseUrl()}${raw}` : raw;
 
   useEffect(() => {
     setFailed(false);
