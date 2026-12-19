@@ -47,7 +47,7 @@ import type { LiveSheetKind } from "../components/LiveSheets";
 import { ItemImage } from "../components/ItemImage";
 import { Avatar } from "../components/Avatar";
 import { Toast } from "../components/Toast";
-import { formatPrice } from "../components/ItemGallery";
+import { formatPrice, listingTypeOf } from "../components/ItemGallery";
 import type { ShowItem } from "../components/ItemGallery";
 
 type Props = {
@@ -228,6 +228,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const [liveKitDiagnosticsText, setLiveKitDiagnosticsText] = useState("");
   const [tokenRetry, setTokenRetry] = useState(0);
   const [giveawayBusy, setGiveawayBusy] = useState(false);
+  const [buyNowBusyId, setBuyNowBusyId] = useState<string | null>(null);
   const [giveawayMessage, setGiveawayMessage] = useState("");
   const showToast = (message: string) => setLocalToast({ message, key: Date.now() });
 
@@ -366,16 +367,40 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const showLive = !showEnded && showStatus === "live";
   const liveNow = !showEnded && !auction.isEnded && Boolean(auction.pinnedItemId);
   const cameraSetupMode = isHost && !showLive && !showEnded && !auction.pinnedItemId;
-  const runGiveaway = async () => {
+  const nextGiveawayListing = showItems.find(
+    (item) =>
+      listingTypeOf(item) === "giveaway" &&
+      item.status === "draft" &&
+      (item.quantity ?? 1) > 0,
+  );
+  const lastAwardedGiveaway = [...showItems]
+    .reverse()
+    .find((item) => listingTypeOf(item) === "giveaway" && item.winner_name);
+  const runGiveaway = async (listing?: ShowItem) => {
     if (!isHost || giveawayBusy || !resolvedShowId) return;
+    const target = listing ?? nextGiveawayListing;
     setGiveawayBusy(true);
     setGiveawayMessage("");
     try {
-      await apiRequest(`/api/shows/${resolvedShowId}/giveaway`, authToken, {
-        method: "POST",
-        body: JSON.stringify({ title: "Show giveaway", weight: "0" }),
-      });
-      setGiveawayMessage("Giveaway awarded to a viewer 🎁");
+      const result = target
+        ? await apiRequest<{ winner_name?: string | null; title: string }>(
+            `/api/shows/${resolvedShowId}/items/${target.item_id}/giveaway/run`,
+            authToken,
+            { method: "POST", body: JSON.stringify({}) },
+          )
+        : await apiRequest<{ winner_name?: string | null; title: string }>(
+            `/api/shows/${resolvedShowId}/giveaway`,
+            authToken,
+            {
+              method: "POST",
+              body: JSON.stringify({ title: "Show giveaway", weight: "0" }),
+            },
+          );
+      setGiveawayMessage(
+        result.winner_name
+          ? `🎁 "${result.title}" awarded to ${result.winner_name}`
+          : "Giveaway awarded to a viewer 🎁",
+      );
     } catch (reason) {
       setGiveawayMessage(
         reason instanceof Error
@@ -384,6 +409,41 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       );
     } finally {
       setGiveawayBusy(false);
+    }
+  };
+  const buyNow = async (item: ShowItem) => {
+    if (isHost || buyNowBusyId || !resolvedShowId) return;
+    if (!authToken) {
+      setSheet("paymentPrompt");
+      return;
+    }
+    setBuyNowBusyId(item.item_id);
+    try {
+      const result = await apiRequest<{
+        total_amount: string;
+        currency: string;
+        quantity_remaining: number;
+        payment?: { demo?: boolean | null; note?: string | null };
+      }>(`/api/shows/${resolvedShowId}/items/${item.item_id}/buy-now`, authToken, {
+        method: "POST",
+        body: JSON.stringify({
+          quantity: 1,
+          idempotency_key: `${item.item_id}-${Date.now()}`,
+        }),
+      });
+      showToast(
+        `Bought ${item.title} for ${formatPrice(result.total_amount, result.currency)}` +
+          (result.payment?.demo ? " (demo payment — no real money moved)" : "") +
+          (result.quantity_remaining > 0
+            ? ` · ${result.quantity_remaining} left`
+            : " · sold out"),
+      );
+    } catch (reason) {
+      showToast(
+        reason instanceof Error ? reason.message : "Buy Now failed. Try again.",
+      );
+    } finally {
+      setBuyNowBusyId(null);
     }
   };
   const startItemInRoom = async (item: ShowItem) => {
@@ -545,6 +605,9 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
         showLive={showLive}
         busy={giveawayBusy}
         lastGiveaway={auction.lastGiveaway}
+        prizeTitle={nextGiveawayListing?.title ?? null}
+        prizeFollowersOnly={Boolean(nextGiveawayListing?.giveaway_followers_only)}
+        winnerName={lastAwardedGiveaway?.winner_name ?? null}
         message={giveawayMessage}
         entriesCount={giveawayEntries}
         onRunGiveaway={() => void runGiveaway()}
@@ -617,6 +680,10 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             showToast(`Pre-bid noted for ${item.title} (prototype)`);
           },
           onStartItem: isHost && !showEnded ? (item) => void startItemInRoom(item) : undefined,
+          onBuyNow: !isHost && showLive ? (item) => void buyNow(item) : undefined,
+          buyNowBusyId,
+          onRunGiveaway: isHost && showLive ? (item) => void runGiveaway(item) : undefined,
+          giveawayBusy,
         }}
         customBid={{
           nextMinimumCents: auction.nextMinimumBidCents,

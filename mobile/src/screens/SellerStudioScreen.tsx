@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -9,27 +9,55 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback } from "react";
 
 import { ApiError, apiRequest, getApiBaseUrl } from "../api";
-import { ItemGallery, formatPrice } from "../components/ItemGallery";
-import type { ShowItem } from "../components/ItemGallery";
+import {
+  conditionLabel,
+  formatPrice,
+  listingTypeLabel,
+  listingTypeOf,
+  shippingLabel,
+} from "../components/ItemGallery";
+import type { ListingType, ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
 import { useAuth } from "../auth";
 import { BottomTabBar } from "../components/BottomTabBar";
-import { CATEGORIES } from "../shows";
+import { CATEGORIES, PRODUCT_CATEGORIES } from "../shows";
 import { card, colors, input, radii, spacing, typography } from "../theme";
 
 type Props = {
   showId?: string;
 };
 
-type ItemDraft = {
+type StudioTab = "setup" | "listings" | "giveaway" | "shipping" | "live";
+type ListingFilter = "all" | ListingType | "sold";
+type PaidBy = "" | "buyer" | "seller" | "free";
+
+type ListingDraft = {
+  listing_type: ListingType;
   title: string;
+  description: string;
   image_url: string;
   starting_price: string;
   min_increment: string;
-  weight: string;
+  quantity: string;
+  condition: string;
+  category: string;
+  weight_grams: string;
+  shipping_cost: string;
+  shipping_profile_name: string;
+  shipping_paid_by: PaidBy;
+  giveaway_followers_only: boolean;
+};
+
+type ShippingSettings = {
+  shipping_profile_name: string;
+  shipping_weight_grams: number;
+  shipping_cost_cents: number;
+  shipping_cost: string;
+  shipping_paid_by: string;
+  dispatch_days: number;
+  carrier: string | null;
 };
 
 /** Items whose auction ended with a winner but settlement has not
@@ -58,28 +86,146 @@ export function trulyLiveItem(items: ShowItem[]): ShowItem | undefined {
   );
 }
 
-const emptyItem = (): ItemDraft => ({
+const CONDITIONS = ["", "new", "like_new", "very_good", "good", "fair", "poor"];
+const LISTING_TYPES: { key: ListingType; label: string }[] = [
+  { key: "auction", label: "Auction" },
+  { key: "buy_now", label: "Buy Now" },
+  { key: "giveaway", label: "Giveaway" },
+];
+
+const emptyDraft = (listing_type: ListingType = "auction"): ListingDraft => ({
+  listing_type,
   title: "",
+  description: "",
   image_url: "",
   starting_price: "",
   min_increment: "1.00",
-  weight: "0",
+  quantity: "1",
+  condition: "",
+  category: "",
+  weight_grams: "",
+  shipping_cost: "",
+  shipping_profile_name: "",
+  shipping_paid_by: "",
+  giveaway_followers_only: false,
 });
+
+function draftFromItem(item: ShowItem): ListingDraft {
+  return {
+    listing_type: listingTypeOf(item),
+    title: item.title,
+    description: item.description ?? "",
+    image_url: item.image_url ?? "",
+    starting_price: item.starting_price ?? "",
+    min_increment: item.min_increment ?? "1.00",
+    quantity: String(item.quantity ?? 1),
+    condition: item.condition ?? "",
+    category: item.category ?? "",
+    weight_grams:
+      item.weight_grams != null ? String(item.weight_grams) : "",
+    shipping_cost:
+      item.shipping_cost ??
+      (item.shipping_cost_cents != null
+        ? String(item.shipping_cost_cents / 100)
+        : ""),
+    shipping_profile_name: item.shipping_profile_name ?? "",
+    shipping_paid_by: (item.shipping_paid_by as PaidBy) ?? "",
+    giveaway_followers_only: Boolean(item.giveaway_followers_only),
+  };
+}
+
+/** Validate one editor draft into the backend listing payload
+ * (AuctionItemInput / ListingUpdateRequest share these fields).
+ * Blank shipping fields are omitted: on create the backend inherits
+ * the seller's shipping settings, on edit they stay unchanged. */
+function draftToPayload(draft: ListingDraft, label: string) {
+  if (!draft.title.trim()) throw new Error(`Enter a title for ${label}`);
+  const imageUrl = draft.image_url.trim();
+  if (
+    imageUrl &&
+    !imageUrl.startsWith("https://") &&
+    !imageUrl.startsWith("http://")
+  ) {
+    throw new Error(`Image URL for ${label} must start with http:// or https://`);
+  }
+  const price = Number(draft.starting_price);
+  if (draft.listing_type !== "giveaway" && (!Number.isFinite(price) || price <= 0)) {
+    throw new Error(
+      draft.listing_type === "buy_now"
+        ? `Enter a Buy Now price above 0 for ${label}`
+        : `Enter a starting price above 0 for ${label}`,
+    );
+  }
+  const minIncrement = Number(draft.min_increment || "1");
+  if (!Number.isFinite(minIncrement) || minIncrement <= 0) {
+    throw new Error(`Enter a valid minimum increment for ${label}`);
+  }
+  const quantity = Number(draft.quantity || "1");
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw new Error(`Quantity for ${label} must be a whole number of 1 or more`);
+  }
+  const weightGrams = draft.weight_grams.trim()
+    ? Number(draft.weight_grams)
+    : null;
+  if (weightGrams != null && (!Number.isInteger(weightGrams) || weightGrams < 0)) {
+    throw new Error(`Weight for ${label} must be whole grams (0 or more)`);
+  }
+  let shippingCostCents: number | undefined;
+  if (draft.shipping_cost.trim()) {
+    const cost = Number(draft.shipping_cost);
+    if (!Number.isFinite(cost) || cost < 0) {
+      throw new Error(`Enter a valid shipping cost for ${label}`);
+    }
+    shippingCostCents = Math.round(cost * 100);
+  }
+  if (draft.shipping_paid_by === "free" && shippingCostCents) {
+    throw new Error(`Shipping cost must be 0 when shipping is free (${label})`);
+  }
+  return {
+    title: draft.title.trim(),
+    description: draft.description.trim() || null,
+    image_url: imageUrl || null,
+    starting_price:
+      draft.listing_type === "giveaway" ? "0" : String(price),
+    min_increment: String(minIncrement),
+    listing_type: draft.listing_type,
+    quantity,
+    condition: draft.condition || null,
+    category: draft.category.trim() || null,
+    ...(weightGrams != null ? { weight_grams: weightGrams } : {}),
+    ...(shippingCostCents != null
+      ? { shipping_cost_cents: shippingCostCents }
+      : {}),
+    ...(draft.shipping_profile_name.trim()
+      ? { shipping_profile_name: draft.shipping_profile_name.trim() }
+      : {}),
+    ...(draft.shipping_paid_by
+      ? { shipping_paid_by: draft.shipping_paid_by }
+      : {}),
+    giveaway_followers_only:
+      draft.listing_type === "giveaway" && draft.giveaway_followers_only,
+  };
+}
 
 export function SellerStudioScreen({ showId }: Props) {
   const router = useRouter();
   const { accessToken, user } = useAuth();
   const authToken = accessToken ?? "";
+  const [tab, setTab] = useState<StudioTab>(showId ? "live" : "setup");
   const [managedShowId, setManagedShowId] = useState(showId ?? "");
   const [showTitle, setShowTitle] = useState("");
   const [showCategory, setShowCategory] = useState<string>("Collectibles");
-  const [items, setItems] = useState<ItemDraft[]>([emptyItem()]);
+  const [showDescription, setShowDescription] = useState("");
+  const [scheduleDate, setScheduleDate] = useState("");
+  const [scheduleTime, setScheduleTime] = useState("");
+  const [drafts, setDrafts] = useState<ListingDraft[]>([emptyDraft()]);
   const [activeItem, setActiveItem] = useState("");
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [showStatus, setShowStatus] = useState("");
-  // Item that was live at the last poll, so its end can be announced
-  // exactly once; and the last announced result, so polling does not
-  // keep overwriting other messages.
+  const [managedTitle, setManagedTitle] = useState("");
+  const [managedDescription, setManagedDescription] = useState("");
+  const [managedStartsAt, setManagedStartsAt] = useState<string | null>(null);
+  const [viewerCount, setViewerCount] = useState<number | null>(null);
   const previousActiveRef = useRef<{ item_id: string; title: string } | null>(
     null,
   );
@@ -87,12 +233,28 @@ export function SellerStudioScreen({ showId }: Props) {
   const [showItems, setShowItems] = useState<ShowItem[]>([]);
   const [showCurrency, setShowCurrency] = useState("INR");
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [listingFilter, setListingFilter] = useState<ListingFilter>("all");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<ListingDraft>(emptyDraft());
+  const [adding, setAdding] = useState(false);
+  const [addDraft, setAddDraft] = useState<ListingDraft>(emptyDraft());
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [adhocGiveawayTitle, setAdhocGiveawayTitle] = useState("Show giveaway");
+  const [demoToolsOpen, setDemoToolsOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  // Demo refresh: two-tap confirm state for Reset demo show.
   const [resetConfirm, setResetConfirm] = useState(false);
   const [followerCount, setFollowerCount] = useState<number | null>(null);
+  // Seller shipping settings (GET/PATCH /api/seller/shipping-settings).
+  const [shipProfile, setShipProfile] = useState("");
+  const [shipWeight, setShipWeight] = useState("");
+  const [shipCost, setShipCost] = useState("");
+  const [shipPaidBy, setShipPaidBy] = useState<PaidBy>("buyer");
+  const [shipDispatch, setShipDispatch] = useState("");
+  const [shipCarrier, setShipCarrier] = useState("");
+  const [shipLoaded, setShipLoaded] = useState(false);
+  const [shipError, setShipError] = useState("");
 
   useEffect(() => {
     if (!accessToken || !user?.id) return;
@@ -105,8 +267,37 @@ export function SellerStudioScreen({ showId }: Props) {
     return () => { cancelled = true; };
   }, [accessToken, user?.id]);
 
+  const applyShippingSettings = (settings: ShippingSettings) => {
+    setShipProfile(settings.shipping_profile_name ?? "");
+    setShipWeight(String(settings.shipping_weight_grams ?? 0));
+    setShipCost(settings.shipping_cost ?? String((settings.shipping_cost_cents ?? 0) / 100));
+    setShipPaidBy((settings.shipping_paid_by as PaidBy) || "buyer");
+    setShipDispatch(String(settings.dispatch_days ?? 0));
+    setShipCarrier(settings.carrier ?? "");
+    setShipLoaded(true);
+    setShipError("");
+  };
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let cancelled = false;
+    apiRequest<ShippingSettings>("/api/seller/shipping-settings", accessToken)
+      .then((settings) => { if (!cancelled) applyShippingSettings(settings); })
+      .catch((reason) => {
+        if (!cancelled) {
+          setShipError(
+            reason instanceof Error
+              ? reason.message
+              : "Shipping settings unavailable (seller account required).",
+          );
+        }
+      });
+    return () => { cancelled = true; };
+  }, [accessToken]);
+
   useEffect(() => {
     setManagedShowId(showId ?? "");
+    if (showId) setTab("live");
   }, [showId]);
 
   const endedResultMessage = (
@@ -114,10 +305,13 @@ export function SellerStudioScreen({ showId }: Props) {
     fetched: ShowItem[],
     currency: string,
   ) => {
-    const hasDraft = fetched.some((entry) => entry.status === "draft");
+    const hasDraft = fetched.some(
+      (entry) =>
+        entry.status === "draft" && listingTypeOf(entry) === "auction",
+    );
     const nextStep = hasDraft
-      ? " Select the next draft item below to start another auction."
-      : " All items are done — tap End show to finish.";
+      ? " Select the next draft auction in Listings / Go Live to start another auction."
+      : " Tap End show in Go Live to finish.";
     if (
       item.status === "sold" ||
       item.settlement_status === "pending" ||
@@ -129,7 +323,7 @@ export function SellerStudioScreen({ showId }: Props) {
         : "sold";
       const settlementNote =
         item.settlement_status === "failed"
-          ? " Settlement failed in the background — tap Retry settlement below (check Celery and PAYMENTS_DEMO_MODE); you can still start the next item."
+          ? " Settlement failed in the background — tap Retry settlement in Go Live (check Celery and PAYMENTS_DEMO_MODE); you can still start the next item."
           : item.settlement_status === "pending"
             ? " Settlement is running in the background — the order will appear automatically."
             : "";
@@ -148,29 +342,38 @@ export function SellerStudioScreen({ showId }: Props) {
     if (!response.ok) throw new Error("Unable to load this show's items.");
     const show = (await response.json()) as {
       title?: string;
+      description?: string | null;
       status?: string;
       currency?: string;
+      starts_at?: string | null;
+      viewer_count?: number | null;
+      giveaway_entries?: number | null;
       items?: ShowItem[];
     };
-    const fetched = show.items ?? [];
+    const fetched = [...(show.items ?? [])].sort(
+      (a, b) =>
+        (a.sort_order ?? a.queue_position ?? 0) -
+        (b.sort_order ?? b.queue_position ?? 0),
+    );
     const currency = show.currency ?? showCurrency;
     setShowItems(fetched);
     if (show.currency) setShowCurrency(show.currency);
     setShowStatus(show.status ?? "");
-    // Keep the selection only while that item is still draft.
+    if (show.title) setManagedTitle(show.title);
+    setManagedDescription(show.description ?? "");
+    setManagedStartsAt(show.starts_at ?? null);
+    setViewerCount(show.giveaway_entries ?? show.viewer_count ?? null);
     setSelectedItemId((current) =>
       current &&
       fetched.some(
-        (item) => item.item_id === current && item.status === "draft",
+        (item) =>
+          item.item_id === current &&
+          item.status === "draft" &&
+          listingTypeOf(item) === "auction",
       )
         ? current
         : null,
     );
-    // "Live" on the seller page means an item is actively being
-    // auctioned. The show itself stays LIVE between items (multi-item
-    // shows), so deriving the banner/message from show status alone left
-    // the page claiming live after an item sold. Derive from the active
-    // item instead, and announce the result when it ends.
     const live = trulyLiveItem(fetched);
     setActiveItem(live ? live.title : "");
     setActiveItemId(live ? live.item_id : null);
@@ -179,35 +382,34 @@ export function SellerStudioScreen({ showId }: Props) {
     } else {
       const previous = previousActiveRef.current;
       previousActiveRef.current = null;
-      {
-        const terminal = fetched.filter(
-          (item) =>
-            item.status === "sold" ||
+      const terminal = fetched.filter(
+        (item) =>
+          listingTypeOf(item) === "auction" &&
+          (item.status === "sold" ||
             item.status === "unsold" ||
             item.settlement_status === "pending" ||
-            item.settlement_status === "failed",
-        );
-        const justEnded = previous
-          ? terminal.find((item) => item.item_id === previous.item_id)
-          : undefined;
-        const latestTerminal =
-          justEnded ??
-          [...terminal].sort(
-            (a, b) => (b.queue_position ?? 0) - (a.queue_position ?? 0),
-          )[0];
-        if (latestTerminal) {
-          const key = [
-            id,
-            latestTerminal.item_id,
-            latestTerminal.status,
-            latestTerminal.settlement_status ?? "",
-            latestTerminal.final_price ?? latestTerminal.highest_bid ?? "",
-            latestTerminal.winner_name ?? "",
-          ].join(":");
-          if (announcedResultRef.current !== key) {
-            announcedResultRef.current = key;
-            setMessage(endedResultMessage(latestTerminal, fetched, currency));
-          }
+            item.settlement_status === "failed"),
+      );
+      const justEnded = previous
+        ? terminal.find((item) => item.item_id === previous.item_id)
+        : undefined;
+      const latestTerminal =
+        justEnded ??
+        [...terminal].sort(
+          (a, b) => (b.queue_position ?? 0) - (a.queue_position ?? 0),
+        )[0];
+      if (latestTerminal) {
+        const key = [
+          id,
+          latestTerminal.item_id,
+          latestTerminal.status,
+          latestTerminal.settlement_status ?? "",
+          latestTerminal.final_price ?? latestTerminal.highest_bid ?? "",
+          latestTerminal.winner_name ?? "",
+        ].join(":");
+        if (announcedResultRef.current !== key) {
+          announcedResultRef.current = key;
+          setMessage(endedResultMessage(latestTerminal, fetched, currency));
         }
       }
     }
@@ -221,33 +423,25 @@ export function SellerStudioScreen({ showId }: Props) {
       return;
     }
     void refreshShowItems(managedShowId).catch(() => undefined);
-    // refreshShowItems only reads managedShowId via its argument.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [managedShowId]);
 
-  // Poll while a show is managed so a timer expiry stops the seller page
-  // showing LIVE and flips the gallery card to Sold-to-buyer / Unsold
-  // without a manual refresh.
-  const hasPendingSettlement = Boolean(settlementPendingItem(showItems));
+  // Poll while a show is managed so timer expiry / settlement / Buy
+  // Now quantity changes land without a manual refresh.
   useEffect(() => {
     if (!managedShowId) return;
-    // Keep polling after End show until settlement resolves so the
-    // buyer name/order appear without a manual refresh; stop once the
-    // show is ended and nothing is pending.
     const timer = setInterval(() => {
       void refreshShowItems(managedShowId).catch(() => undefined);
     }, 2500);
     return () => clearInterval(timer);
-    // refreshShowItems only reads its argument and state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [managedShowId, showStatus, hasPendingSettlement, showItems.length]);
+  }, [managedShowId]);
 
   useFocusEffect(
     useCallback(() => {
       if (managedShowId) {
         void refreshShowItems(managedShowId).catch(() => undefined);
       }
-      // refreshShowItems only reads its argument.
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [managedShowId]),
   );
@@ -268,43 +462,32 @@ export function SellerStudioScreen({ showId }: Props) {
 
   const schedule = () =>
     submit(async () => {
-      if (!showTitle.trim()) throw new Error("Enter a show title");
-
-      const preparedItems = items.map((item, index) => {
-        const startingPrice = Number(item.starting_price);
-        const minIncrement = Number(item.min_increment);
-        const weightGrams = Number(item.weight);
-        if (!item.title.trim()) {
-          throw new Error(`Enter a title for auction item ${index + 1}`);
+      if (!showTitle.trim()) throw new Error("Enter a show title in Show setup");
+      let startsAt: string | undefined;
+      if (scheduleDate.trim() || scheduleTime.trim()) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduleDate.trim())) {
+          throw new Error("Schedule date must be YYYY-MM-DD (e.g. 2026-12-20)");
         }
-        const imageUrl = item.image_url.trim();
-        if (
-          imageUrl &&
-          !imageUrl.startsWith("https://") &&
-          !imageUrl.startsWith("http://")
-        ) {
-          throw new Error(
-            `Image URL for auction item ${index + 1} must start with http:// or https://`,
-          );
+        const time = scheduleTime.trim() || "19:00";
+        if (!/^\d{2}:\d{2}$/.test(time)) {
+          throw new Error("Schedule time must be HH:MM in 24-hour time (e.g. 19:30)");
         }
-        if (!Number.isFinite(startingPrice) || startingPrice <= 0) {
-          throw new Error(`Enter a valid starting price for auction item ${index + 1}`);
+        const parsed = new Date(`${scheduleDate.trim()}T${time}:00`);
+        if (Number.isNaN(parsed.getTime())) {
+          throw new Error("That schedule date/time is not valid");
         }
-        if (!Number.isFinite(minIncrement) || minIncrement <= 0) {
-          throw new Error(`Enter a valid minimum increment for auction item ${index + 1}`);
-        }
-        if (!Number.isFinite(weightGrams) || weightGrams < 0) {
-          throw new Error(`Enter a valid weight in grams for auction item ${index + 1}`);
-        }
-        return {
-          title: item.title.trim(),
-          image_url: imageUrl || undefined,
-          starting_price: String(startingPrice),
-          min_increment: String(minIncrement),
-          weight: String(weightGrams / 1000),
-        };
-      });
-
+        // Backend requires a timezone; toISOString carries UTC offset.
+        startsAt = parsed.toISOString();
+      }
+      const preparedItems = drafts.map((draft, index) =>
+        draftToPayload(draft, `listing ${index + 1}`),
+      );
+      const description = [
+        `Category: ${showCategory}`,
+        showDescription.trim(),
+      ]
+        .filter(Boolean)
+        .join("\n");
       const result = await apiRequest<{ show_id: string; title: string }>(
         "/api/shows",
         authToken,
@@ -312,10 +495,9 @@ export function SellerStudioScreen({ showId }: Props) {
           method: "POST",
           body: JSON.stringify({
             title: showTitle.trim(),
-            // Category rides in the description until there is a
-            // categories table; the home feed filters on this tag.
-            description: `Category: ${showCategory}`,
+            description,
             currency: "INR",
+            ...(startsAt ? { starts_at: startsAt } : {}),
             items: preparedItems,
           }),
         },
@@ -324,9 +506,11 @@ export function SellerStudioScreen({ showId }: Props) {
       announcedResultRef.current = "";
       setResetConfirm(false);
       setManagedShowId(result.show_id);
+      setManagedTitle(result.title);
       await refreshShowItems(result.show_id).catch(() => undefined);
+      setTab("live");
       setMessage(
-        `Created "${result.title}". Select an item below, then tap Pin & start to go live.`,
+        `Created "${result.title}"${startsAt ? ` scheduled for ${new Date(startsAt).toLocaleString()}` : ""}. Pin an auction in Go Live, or add/edit listings first.`,
       );
     });
 
@@ -349,9 +533,7 @@ export function SellerStudioScreen({ showId }: Props) {
       setManagedShowId(show.show_id);
       setShowItems(show.items ?? []);
       if (show.currency) setShowCurrency(show.currency);
-      const refreshed = await refreshShowItems(show.show_id).catch(
-        () => null,
-      );
+      const refreshed = await refreshShowItems(show.show_id).catch(() => null);
       const refreshedItems = refreshed?.items ?? show.items ?? [];
       const liveItem = trulyLiveItem(refreshedItems);
       const hasTerminal = refreshedItems.some(
@@ -361,18 +543,14 @@ export function SellerStudioScreen({ showId }: Props) {
           item.settlement_status === "pending" ||
           item.settlement_status === "failed",
       );
+      setTab("live");
       if (liveItem) {
-        setMessage(
-          `Now live: ${liveItem.title}. Buyers can join and bid now.`,
-        );
+        setMessage(`Now live: ${liveItem.title}. Buyers can join and bid now.`);
       } else if (!hasTerminal) {
         setMessage(
-          `Using seeded demo show "${show.title ?? "Friday Collectibles Drop"}". ` +
-            "Select an item image below, get the Buyer ready, then tap Start auction and bid from the Buyer window.",
+          `Using seeded demo show "${show.title ?? "Friday Collectibles Drop"}". Select an auction below, get the Buyer ready, then Pin & start.`,
         );
       }
-      // With a terminal item, refreshShowItems already announced the
-      // sold-to/unsold result; do not overwrite it.
     });
 
   const startItem = (itemId?: string) =>
@@ -397,26 +575,158 @@ export function SellerStudioScreen({ showId }: Props) {
       setMessage(`Now live: ${result.title}. Buyers can join and bid now.`);
     });
 
-  const startNext = () => startItem();
   const startSelected = () => {
     if (!selectedItemId) {
-      setError("Select an item image first, then tap Start auction.");
+      setError("Select a draft auction first, then tap Start auction.");
       return;
     }
-    startItem(selectedItemId);
+    void startItem(selectedItemId);
   };
 
-  const runGiveaway = () =>
+  const addListing = () =>
     submit(async () => {
-      const result = await apiRequest<{ winner_id: string; title: string }>(
+      const payload = draftToPayload(addDraft, "the new listing");
+      const created = await apiRequest<ShowItem>(
+        `/api/shows/${managedShowId}/items`,
+        authToken,
+        { method: "POST", body: JSON.stringify(payload) },
+      );
+      setAdding(false);
+      setAddDraft(emptyDraft(addDraft.listing_type));
+      await refreshShowItems(managedShowId).catch(() => undefined);
+      setMessage(
+        `Added ${listingTypeLabel(created.listing_type)} listing "${created.title}".`,
+      );
+    });
+
+  const saveEdit = () =>
+    submit(async () => {
+      if (!editingId) return;
+      const payload = draftToPayload(editDraft, "this listing");
+      const updated = await apiRequest<ShowItem>(
+        `/api/shows/${managedShowId}/items/${editingId}`,
+        authToken,
+        { method: "PATCH", body: JSON.stringify(payload) },
+      );
+      setEditingId(null);
+      await refreshShowItems(managedShowId).catch(() => undefined);
+      setMessage(`Saved "${updated.title}".`);
+    });
+
+  const deleteListing = (item: ShowItem) => {
+    if (deleteConfirmId !== item.item_id) {
+      setDeleteConfirmId(item.item_id);
+      setMessage(`Delete "${item.title}"? Tap Delete again to confirm.`);
+      return;
+    }
+    void submit(async () => {
+      await apiRequest(`/api/shows/${managedShowId}/items/${item.item_id}`, authToken, {
+        method: "DELETE",
+      });
+      setDeleteConfirmId(null);
+      if (editingId === item.item_id) setEditingId(null);
+      await refreshShowItems(managedShowId).catch(() => undefined);
+      setMessage(`Deleted "${item.title}". Queue renumbered.`);
+    });
+  };
+
+  const moveListing = (item: ShowItem, direction: -1 | 1) =>
+    submit(async () => {
+      const ordered = [...showItems];
+      const index = ordered.findIndex((entry) => entry.item_id === item.item_id);
+      const swap = index + direction;
+      if (index < 0 || swap < 0 || swap >= ordered.length) return;
+      [ordered[index], ordered[swap]] = [ordered[swap], ordered[index]];
+      setShowItems(ordered);
+      try {
+        await apiRequest(`/api/shows/${managedShowId}/items/reorder`, authToken, {
+          method: "POST",
+          body: JSON.stringify({ item_ids: ordered.map((entry) => entry.item_id) }),
+        });
+      } catch (reason) {
+        await refreshShowItems(managedShowId).catch(() => undefined);
+        throw reason;
+      }
+      await refreshShowItems(managedShowId).catch(() => undefined);
+      setMessage(`Moved "${item.title}" ${direction < 0 ? "up" : "down"} in the queue.`);
+    });
+
+  const runGiveawayListing = (item: ShowItem) =>
+    submit(async () => {
+      const result = await apiRequest<{
+        winner_name?: string | null;
+        title: string;
+        quantity_remaining: number;
+        shipping_due_cents?: number;
+      }>(
+        `/api/shows/${managedShowId}/items/${item.item_id}/giveaway/run`,
+        authToken,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      await refreshShowItems(managedShowId).catch(() => undefined);
+      setMessage(
+        `🎁 "${result.title}" awarded${result.winner_name ? ` to ${result.winner_name}` : " to a viewer"}` +
+          (result.quantity_remaining > 0
+            ? ` · ${result.quantity_remaining} left to award`
+            : "") +
+          (result.shipping_due_cents
+            ? ` · buyer shipping due ${formatPrice(String(result.shipping_due_cents / 100), showCurrency)} (reported, not auto-charged)`
+            : ""),
+      );
+    });
+
+  const runAdhocGiveaway = () =>
+    submit(async () => {
+      const result = await apiRequest<{ winner_name?: string | null; title: string }>(
         `/api/shows/${managedShowId}/giveaway`,
         authToken,
         {
           method: "POST",
-          body: JSON.stringify({ title: "Show giveaway", weight: "0" }),
+          body: JSON.stringify({
+            title: adhocGiveawayTitle.trim() || "Show giveaway",
+            weight: "0",
+          }),
         },
       );
-      setMessage(`Giveaway awarded to ${result.winner_id}`);
+      await refreshShowItems(managedShowId).catch(() => undefined);
+      setMessage(
+        `🎁 "${result.title}" awarded${result.winner_name ? ` to ${result.winner_name}` : " to a viewer"}.`,
+      );
+    });
+
+  const saveShippingSettings = () =>
+    submit(async () => {
+      const weight = Number(shipWeight || "0");
+      const cost = Number(shipCost || "0");
+      const dispatch = Number(shipDispatch || "0");
+      if (!shipProfile.trim()) throw new Error("Enter a shipping profile name");
+      if (!Number.isInteger(weight) || weight < 0)
+        throw new Error("Default weight must be whole grams (0 or more)");
+      if (!Number.isFinite(cost) || cost < 0)
+        throw new Error("Enter a valid default shipping cost");
+      if (shipPaidBy === "free" && cost > 0)
+        throw new Error("Shipping cost must be 0 when shipping is free");
+      if (!Number.isInteger(dispatch) || dispatch < 0 || dispatch > 60)
+        throw new Error("Dispatch days must be a whole number from 0 to 60");
+      const settings = await apiRequest<ShippingSettings>(
+        "/api/seller/shipping-settings",
+        authToken,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            shipping_profile_name: shipProfile.trim(),
+            shipping_weight_grams: weight,
+            shipping_cost_cents: Math.round(cost * 100),
+            shipping_paid_by: shipPaidBy || "buyer",
+            dispatch_days: dispatch,
+            carrier: shipCarrier.trim() || null,
+          }),
+        },
+      );
+      applyShippingSettings(settings);
+      setMessage(
+        "Shipping settings saved. New listings inherit these defaults unless you override them in the listing editor.",
+      );
     });
 
   const endShow = () =>
@@ -432,24 +742,22 @@ export function SellerStudioScreen({ showId }: Props) {
       setActiveItemId(null);
       setShowStatus("ended");
       announcedResultRef.current = "";
-      const refreshed = await refreshShowItems(managedShowId).catch(
-        () => null,
-      );
+      const refreshed = await refreshShowItems(managedShowId).catch(() => null);
       const refreshedItems = refreshed?.items ?? showItems;
       const pending = settlementPendingItem(refreshedItems);
       const sold = refreshedItems.filter(
         (item) => item.status === "sold" && item.winner_name,
       );
       const summary = pending
-        ? `${pending.title} sold to ${pending.winner_name ?? "the buyer"} for ${formatPrice(pending.final_price ?? pending.highest_bid ?? "0", showCurrency)} — settlement ${pending.settlement_status === "failed" ? "failed, tap Retry settlement" : "pending, the order will appear in Post-show orders automatically"}.`
+        ? `${pending.title} sold to ${pending.winner_name ?? "the buyer"} for ${formatPrice(pending.final_price ?? pending.highest_bid ?? "0", showCurrency)} — settlement ${pending.settlement_status === "failed" ? "failed, tap Retry settlement" : "pending, the order will appear in Orders automatically"}.`
         : sold.length > 0
           ? sold
               .map(
                 (item) =>
                   `${item.title} sold to ${item.winner_name} for ${formatPrice(item.final_price ?? item.sold_price ?? "0", showCurrency)}`,
               )
-              .join("; ") + ". See Post-show orders."
-          : "Post-show orders are ready.";
+              .join("; ") + ". See Orders."
+          : "Orders are ready.";
       setMessage(
         `Show ended. ${summary}` +
           (result.auction_expired && !result.settlement_enqueued && pending
@@ -466,15 +774,9 @@ export function SellerStudioScreen({ showId }: Props) {
       announcedResultRef.current = "";
       await refreshShowItems(managedShowId).catch(() => undefined);
       setMessage(
-        "Settlement retry queued. This page and Post-show orders update automatically when it lands — if it stays pending, check the Celery Worker window and PAYMENTS_DEMO_MODE.",
+        "Settlement retry queued. This page and Orders update automatically when it lands — if it stays pending, check the Celery Worker window and PAYMENTS_DEMO_MODE.",
       );
     });
-
-  // Reset demo show is visible to every seller who reaches the
-  // studio (SellerOnly already guards this screen), not only the
-  // seeded demo seller: she may be signed in as a newly registered
-  // seller. The backend likewise allows any seller to reset the
-  // shared demo show, scoped strictly to that show.
 
   const resetDemoShow = () => {
     if (!resetConfirm) {
@@ -497,7 +799,7 @@ export function SellerStudioScreen({ showId }: Props) {
       } catch (reason) {
         if (reason instanceof ApiError && reason.status === 404) {
           throw new Error(
-            "Reset endpoint not found — the backend update is not applied yet. Unzip the demo-refresh update over the project and restart FastAPI, then tap Reset demo show again.",
+            "Reset endpoint not found — the backend update is not applied yet. Restart FastAPI with the latest backend, then tap Reset demo show again.",
           );
         }
         throw reason;
@@ -508,36 +810,58 @@ export function SellerStudioScreen({ showId }: Props) {
       setActiveItem("");
       setActiveItemId(null);
       setSelectedItemId(null);
+      setEditingId(null);
       setShowStatus("scheduled");
       setManagedShowId(result.show_id);
       await refreshShowItems(result.show_id).catch(() => undefined);
+      setTab("live");
       setMessage(
         result.redis_cleared
-          ? `Demo refreshed — ${result.items_reset} items ready. Select item 1 below and Pin & start.`
+          ? `Demo refreshed — ${result.items_reset} items ready. Select item 1 and Pin & start.`
           : `Demo refreshed in the database — ${result.items_reset} items ready, but Redis could not be cleared. Restart Redis, then reset again before pinning.`,
       );
     });
   };
 
+  const createAnother = () => {
+    previousActiveRef.current = null;
+    announcedResultRef.current = "";
+    setActiveItem("");
+    setActiveItemId(null);
+    setShowStatus("");
+    setShowItems([]);
+    setSelectedItemId(null);
+    setEditingId(null);
+    setAdding(false);
+    setResetConfirm(false);
+    setMessage("");
+    setManagedShowId("");
+    setManagedTitle("");
+    setTab("setup");
+  };
+
   const openLiveRoom = () =>
     router.push({ pathname: "/live/[showId]", params: { showId: managedShowId } });
+  const openOrders = () =>
+    router.push({
+      pathname: "/orders/[showId]",
+      params: { showId: managedShowId },
+    });
 
-  const hasDraftItems = showItems.some((item) => item.status === "draft");
-  const hasTerminalItems = showItems.some(
-    (item) => item.status === "sold" || item.status === "unsold",
+  const draftAuctions = showItems.filter(
+    (item) => item.status === "draft" && listingTypeOf(item) === "auction",
   );
-  const allItemsDone =
-    showItems.length > 0 &&
-    showItems.every(
-      (item) => item.status === "sold" || item.status === "unsold",
-    );
+  const giveawayListings = showItems.filter(
+    (item) => listingTypeOf(item) === "giveaway",
+  );
+  const buyNowListings = showItems.filter(
+    (item) => listingTypeOf(item) === "buy_now",
+  );
   const itemIsLive = Boolean(activeItemId) && showStatus === "live";
+  const showLive = showStatus === "live";
   const showEnded = showStatus === "ended";
   const pendingItems = settlementPendingItems(showItems);
   const pendingItem = pendingItems[0];
-  // Only a genuinely live auction blocks starting the next item. A
-  // previous item's pending/failed settlement runs in the background
-  // from its snapshot and never blocks the show.
   const auctionBlocking = itemIsLive;
   const pendingSummary = pendingItems
     .map(
@@ -545,378 +869,1192 @@ export function SellerStudioScreen({ showId }: Props) {
         `${item.title} sold to ${item.winner_name ?? "the buyer"} for ${formatPrice(item.final_price ?? item.highest_bid ?? "0", showCurrency)} (settlement ${item.settlement_status === "failed" ? "failed — retry below" : "pending"})`,
     )
     .join("; ");
-  const liveBanner = showEnded
-    ? `Show ended — no auction is live.${pendingSummary ? ` ${pendingSummary}.` : ""}`
-    : itemIsLive
-      ? `● LIVE now: ${activeItem}${pendingSummary ? ` · Previous settlement in background: ${pendingSummary}.` : ""}`
-      : allItemsDone
-        ? `All items are done — no auction is live. Tap End show to finish.${pendingSummary ? ` ${pendingSummary}.` : ""}`
-        : pendingSummary
-          ? `Not live — ${pendingSummary}. Select the next draft item to start another auction.`
-          : hasTerminalItems
-            ? "Not live — the last auction ended. Select the next draft item to start another auction."
-            : "Not live yet — select a draft item to start the first auction.";
+  const liveBanner = !managedShowId
+    ? "Create a show or use the demo show to go live."
+    : showEnded
+      ? `Show ended — no auction is live.${pendingSummary ? ` ${pendingSummary}.` : ""}`
+      : itemIsLive
+        ? `● LIVE now: ${activeItem}${pendingSummary ? ` · Previous settlement in background: ${pendingSummary}.` : ""}`
+        : showLive
+          ? `Show is live between items — Buy Now and giveaways can run; pin the next auction when ready.${pendingSummary ? ` ${pendingSummary}.` : ""}`
+          : pendingSummary
+            ? `Not live — ${pendingSummary}. Pin the next draft auction to start.`
+            : "Not live yet — pin a draft auction to go live (Buy Now / giveaway need a live show).";
 
-  return (
-    <View style={styles.root}>
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.container}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Text style={styles.eyebrow}>SELLER STUDIO</Text>
-      <Text style={styles.heading}>Create a show</Text>
-      <Text style={styles.subheading}>
-        Create a show and it goes live at the top of the feed instantly.
-        Pin an item, start its 60-second auction, and settle orders when
-        the timer ends.
-      </Text>
-      <View style={[styles.banner, styles.bannerHint]}>
-        <Text style={styles.notLive}>
-          {followerCount === null
-            ? "Followers will be notified by email/SMS when you go live."
-            : `${followerCount} follower${followerCount === 1 ? "" : "s"} will be notified by email/SMS when you go live (per their settings). You get a confirmation too.`}
-        </Text>
-      </View>
-      {!managedShowId ? (
-        <>
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Demo walkthrough</Text>
-          <Text style={styles.subtle}>
-            Buyer login automatically joins the seeded demo show. Use that same
-            show here, otherwise Seller and Buyer end up in different rooms and
-            the Buyer never sees the pinned item.
-          </Text>
-          <ActionButton
-            title="Use seeded demo show"
-            disabled={busy}
-            onPress={() => void useDemoShow()}
-          />
-          <ActionButton
-            title={
-              resetConfirm ? "Tap again to confirm reset" : "Reset demo show"
-            }
-            secondary
-            disabled={busy}
-            onPress={resetDemoShow}
-          />
+  const visibleListings = showItems.filter((item) => {
+    if (listingFilter === "all") return true;
+    if (listingFilter === "sold")
+      return item.status === "sold" || item.status === "unsold";
+    return listingTypeOf(item) === listingFilter;
+  });
+
+  const tabs: { key: StudioTab; label: string }[] = [
+    { key: "setup", label: "Show setup" },
+    {
+      key: "listings",
+      label: `Listings${managedShowId ? ` (${showItems.length})` : ` (${drafts.length})`}`,
+    },
+    {
+      key: "giveaway",
+      label: `Giveaway${giveawayListings.length ? ` (${giveawayListings.length})` : ""}`,
+    },
+    { key: "shipping", label: "Shipping" },
+    { key: "live", label: itemIsLive ? "● Go Live" : "Go Live" },
+  ];
+
+  const listingRow = (item: ShowItem, indexInQueue: number) => {
+    const type = listingTypeOf(item);
+    const isDraft = item.status === "draft";
+    const priceLine =
+      type === "giveaway"
+        ? item.status === "sold" || (item.quantity ?? 1) <= 0
+          ? `Awarded${item.winner_name ? ` to ${item.winner_name}` : ""}`
+          : "Free prize"
+        : type === "buy_now"
+          ? `${formatPrice(item.buy_now_price ?? item.starting_price, showCurrency)} · ${(item.quantity ?? 1) > 0 ? `${item.quantity} left` : "sold out"}`
+          : item.status === "sold" || item.settlement_status === "pending" || item.settlement_status === "failed"
+            ? `Sold${item.winner_name ? ` to ${item.winner_name}` : ""} ${formatPrice(item.final_price ?? item.sold_price ?? item.highest_bid ?? item.starting_price, showCurrency)}`
+            : `Starts ${formatPrice(item.starting_price, showCurrency)}`;
+    return (
+      <View key={item.item_id} style={styles.listingRow}>
+        <View style={styles.listingThumb}>
+          <ItemImage imageUrl={item.image_url} title={item.title} height={52} />
         </View>
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Show details</Text>
-          <Text style={styles.fieldLabel}>Show title</Text>
-          <TextInput
-            value={showTitle}
-            onChangeText={setShowTitle}
-            accessibilityLabel="Show title"
-            placeholder="Show title"
-            placeholderTextColor={colors.muted}
-            style={styles.input}
-          />
-          <Text style={styles.fieldLabel}>Category</Text>
-          <View style={styles.chipRow}>
-            {CATEGORIES.filter(
-              (entry) =>
-                entry !== "For You" && entry !== "Trending" && entry !== "Live Now",
-            ).map((entry) => {
-              const selected = showCategory === entry;
-              return (
-                <Pressable
-                  key={entry}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Category ${entry}`}
-                  accessibilityState={{ selected }}
-                  onPress={() => setShowCategory(entry)}
-                  style={({ pressed }) => [
-                    styles.chip,
-                    selected && styles.chipSelected,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text
-                    style={[styles.chipText, selected && styles.chipTextSelected]}
-                  >
-                    {entry}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.fieldLabel}>Listing type</Text>
-          <View style={styles.listingType}>
-            <Text style={styles.listingTypeText}>
-              Auction item · timed bidding · 60s fixed timer · Sudden death
-              (timer never extends)
+        <View style={styles.listingInfo}>
+          <Text numberOfLines={1} style={styles.listingTitle}>
+            {indexInQueue + 1}. {item.title}
+          </Text>
+          <View style={styles.badgeRow}>
+            <View style={styles.typeBadge}>
+              <Text style={styles.typeBadgeText}>{listingTypeLabel(type)}</Text>
+            </View>
+            <Text style={styles.meta}>
+              {item.item_id === activeItemId
+                ? "● LIVE"
+                : item.status === "draft"
+                  ? "Upcoming"
+                  : item.status}
+              {type === "giveaway" && item.giveaway_followers_only
+                ? " · Followers only"
+                : ""}
             </Text>
           </View>
-          {items.some((item) => item.title.trim() && !item.image_url.trim()) ? (
-            <View style={styles.repairCard}>
-              <Text style={styles.repairTitle}>Some lots are missing product images</Text>
-              <Text style={styles.repairBody}>
-                Buyers bid more when they can see the item. Add an image link
-                to each lot below before going live.
+          <Text numberOfLines={1} style={styles.meta}>
+            {[
+              priceLine,
+              `Qty ${item.quantity ?? 1}`,
+              conditionLabel(item.condition),
+              item.category,
+              shippingLabel(item, showCurrency),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+          <View style={styles.actionRow}>
+            {type === "auction" && isDraft ? (
+              <>
+                <SmallButton
+                  title={selectedItemId === item.item_id ? "Selected ✓" : "Select"}
+                  disabled={busy}
+                  onPress={() => setSelectedItemId(item.item_id)}
+                />
+                <SmallButton
+                  title="Pin & start"
+                  accent
+                  disabled={busy || showEnded || auctionBlocking}
+                  onPress={() => void startItem(item.item_id)}
+                />
+              </>
+            ) : null}
+            {type === "giveaway" && isDraft && (item.quantity ?? 1) > 0 ? (
+              <SmallButton
+                title={showLive ? "Run giveaway" : "Run (go live first)"}
+                accent
+                disabled={busy || !showLive}
+                onPress={() => void runGiveawayListing(item)}
+              />
+            ) : null}
+            {isDraft && !showEnded ? (
+              <SmallButton
+                title={editingId === item.item_id ? "Close edit" : "Edit"}
+                disabled={busy}
+                onPress={() => {
+                  if (editingId === item.item_id) setEditingId(null);
+                  else {
+                    setEditingId(item.item_id);
+                    setEditDraft(draftFromItem(item));
+                    setAdding(false);
+                  }
+                }}
+              />
+            ) : null}
+            <SmallButton
+              title="↑"
+              accessibilityLabel={`Move ${item.title} up`}
+              disabled={busy || indexInQueue === 0}
+              onPress={() => void moveListing(item, -1)}
+            />
+            <SmallButton
+              title="↓"
+              accessibilityLabel={`Move ${item.title} down`}
+              disabled={busy || indexInQueue === showItems.length - 1}
+              onPress={() => void moveListing(item, 1)}
+            />
+            {isDraft && !showEnded ? (
+              <SmallButton
+                title={deleteConfirmId === item.item_id ? "Confirm delete" : "Delete"}
+                danger
+                disabled={busy}
+                onPress={() => deleteListing(item)}
+              />
+            ) : null}
+          </View>
+          {editingId === item.item_id ? (
+            <View style={styles.editorBox}>
+              <ListingEditor draft={editDraft} onChange={setEditDraft} />
+              <ActionButton
+                title="Save listing"
+                accent
+                disabled={busy}
+                onPress={() => void saveEdit()}
+              />
+              <Text style={styles.meta}>
+                Only draft listings can be edited. Type/price lock after a
+                sale, giveaway award, or bid (backend rule).
               </Text>
             </View>
           ) : null}
-          {items.map((item, index) => (
-            <View key={index} style={styles.itemEditor}>
-              <Text style={styles.itemHeading}>{index === 0 ? "First lot" : `Lot ${index + 1}`}</Text>
-              <Text style={styles.fieldLabel}>Lot title</Text>
-              <TextInput
-                value={item.title}
-                onChangeText={(title) =>
-                  setItems((current) =>
-                    current.map((entry, itemIndex) =>
-                      itemIndex === index ? { ...entry, title } : entry,
-                    ),
-                  )
-                }
-                accessibilityLabel="Item name"
-                placeholder="Item name"
-                placeholderTextColor={colors.muted}
-                style={styles.input}
-              />
-              <TextInput
-                value={item.image_url}
-                onChangeText={(image_url) =>
-                  setItems((current) =>
-                    current.map((entry, itemIndex) =>
-                      itemIndex === index ? { ...entry, image_url } : entry,
-                    ),
-                  )
-                }
-                accessibilityLabel="Item image URL"
-                placeholder="Product image link (https://...)"
-                autoCapitalize="none"
-                keyboardType="url"
-                placeholderTextColor={colors.muted}
-                style={styles.input}
-              />
-              <ItemImage
-                imageUrl={item.image_url}
-                title={item.title.trim() || `Auction item ${index + 1}`}
-                height={150}
-              />
-              <Text style={styles.fieldLabel}>Starting price (₹) · min increment (₹)</Text>
-              <View style={styles.row}>
-                <TextInput
-                  value={item.starting_price}
-                  onChangeText={(starting_price) =>
-                    setItems((current) =>
-                      current.map((entry, itemIndex) =>
-                        itemIndex === index ? { ...entry, starting_price } : entry,
-                      ),
-                    )
-                  }
-                  accessibilityLabel="Starting price in rupees"
-                placeholder="Starting price (₹)"
-                  keyboardType="decimal-pad"
-                  placeholderTextColor={colors.muted}
-                  style={[styles.input, styles.halfInput]}
-                />
-                <TextInput
-                  value={item.min_increment}
-                  onChangeText={(min_increment) =>
-                    setItems((current) =>
-                      current.map((entry, itemIndex) =>
-                        itemIndex === index ? { ...entry, min_increment } : entry,
-                      ),
-                    )
-                  }
-                  accessibilityLabel="Minimum increment in rupees"
-                placeholder="Min increment (₹)"
-                  keyboardType="decimal-pad"
-                  placeholderTextColor={colors.muted}
-                  style={[styles.input, styles.halfInput]}
-                />
-              </View>
-              <TextInput
-                value={item.weight}
-                onChangeText={(weight) =>
-                  setItems((current) =>
-                    current.map((entry, itemIndex) =>
-                      itemIndex === index ? { ...entry, weight } : entry,
-                    ),
-                  )
-                }
-                accessibilityLabel="Weight in grams"
-                placeholder="Weight (g)"
-                keyboardType="decimal-pad"
-                placeholderTextColor={colors.muted}
-                style={styles.input}
-              />
-            </View>
-          ))}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add another item"
-            style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-            onPress={() => setItems((current) => [...current, emptyItem()])}
-          >
-            <Text style={styles.secondaryText}>Add another item</Text>
-          </Pressable>
-          <Text style={styles.commissionNote}>
-            Prototype note: no commission is charged in demo mode. Live
-            selling fees will be shown here before real payments switch on.
-          </Text>
-          <ActionButton
-            title="Create show"
-            disabled={busy}
-            onPress={() => void schedule()}
-          />
         </View>
-        </>
-      ) : (
-        <>
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Show controls</Text>
-            <Text style={styles.subtle}>Show ID: {managedShowId}</Text>
-            <View
-              style={[
-                styles.banner,
-                itemIsLive && !showEnded ? styles.bannerLive : styles.bannerHint,
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.root}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.container}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.eyebrow}>SELLER STUDIO</Text>
+        <Text style={styles.heading}>
+          {managedShowId ? managedTitle || "Your show" : "Create a show"}
+        </Text>
+        <Text style={styles.subheading}>
+          {followerCount === null
+            ? "Followers are notified by email/SMS when you go live."
+            : `${followerCount} follower${followerCount === 1 ? "" : "s"} notified by email/SMS when you go live (per their settings).`}
+          {managedShowId
+            ? ` · Status: ${showStatus || "…"}${viewerCount != null ? ` · ${viewerCount} watching` : ""}`
+            : " Auction, Buy Now and giveaway listings in one queue."}
+        </Text>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabRow}
+        >
+          {tabs.map((entry) => (
+            <Pressable
+              key={entry.key}
+              accessibilityRole="tab"
+              accessibilityLabel={entry.label}
+              accessibilityState={{ selected: tab === entry.key }}
+              onPress={() => setTab(entry.key)}
+              style={({ pressed }) => [
+                styles.tab,
+                tab === entry.key && styles.tabSelected,
+                pressed && styles.pressed,
               ]}
             >
-              <Text
-                style={itemIsLive && !showEnded ? styles.activeItem : styles.notLive}
-              >
-                {liveBanner}
+              <Text style={[styles.tabText, tab === entry.key && styles.tabTextSelected]}>
+                {entry.label}
               </Text>
-            </View>
-            <ItemGallery
-              items={showItems}
-              currency={showCurrency}
-              heading="Products in this show"
-              subheading="Tap a draft item to select it, or Pin & start on its card. Buyers see these same images and can join the live item."
-              selectedItemId={selectedItemId}
-              onSelectItem={(item) => setSelectedItemId(item.item_id)}
-              onStartItem={(item) => startItem(item.item_id)}
-              startDisabled={showEnded || auctionBlocking}
-              busy={busy}
-            />
-            {selectedItemId &&
-            showItems.find((item) => item.item_id === selectedItemId)
-              ?.description ? (
-              <Text style={styles.subtle}>
-                {
-                  showItems.find((item) => item.item_id === selectedItemId)
-                    ?.description
-                }
+            </Pressable>
+          ))}
+          {managedShowId ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Orders"
+              onPress={openOrders}
+              style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
+            >
+              <Text style={styles.tabText}>Orders ›</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
+
+        {busy ? <ActivityIndicator color={colors.text} /> : null}
+        {message ? (
+          <View style={styles.messageBox}>
+            <Text accessibilityRole="alert" style={styles.message}>{message}</Text>
+          </View>
+        ) : null}
+        {error ? (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+          </View>
+        ) : null}
+
+        {tab === "setup" ? (
+          managedShowId ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Show setup</Text>
+              <Text style={styles.meta}>Show ID: {managedShowId}</Text>
+              <Text style={styles.listingTitle}>{managedTitle || "—"}</Text>
+              <Text style={styles.meta}>
+                Category:{" "}
+                {managedDescription.match(/category:\s*([^\n]+)/i)?.[1] ?? "—"}
+                {" · "}Status: {showStatus || "…"} · Currency: {showCurrency}
               </Text>
-            ) : null}
-            <ActionButton
-              title={
-                showEnded
-                  ? "Show ended"
-                  : itemIsLive
-                    ? "Auction live — wait for it to end"
-                    : selectedItemId
-                      ? "Start auction for selected item"
-                      : hasDraftItems
-                        ? "Select an item image to start"
-                        : "No draft items left"
-              }
-              accent
-              disabled={busy || showEnded || auctionBlocking || !selectedItemId}
-              onPress={startSelected}
-            />
-            <ActionButton
-              title={
-                auctionBlocking
-                  ? "Pin next item (after current auction ends)"
-                  : hasDraftItems
-                    ? "Pin and start next item"
-                    : "All items done"
-              }
-              secondary
-              disabled={busy || showEnded || auctionBlocking || !hasDraftItems}
-              onPress={() => void startNext()}
-            />
-            <ActionButton
-              title="Run instant giveaway"
-              disabled={busy || showStatus !== "live"}
-              onPress={() => void runGiveaway()}
-            />
-            <ActionButton
-              title={itemIsLive ? "Open live stream" : "Open live room"}
-              disabled={busy}
-              onPress={openLiveRoom}
-            />
-            <ActionButton
-              title={showEnded ? "Show ended" : "End show"}
-              disabled={busy || showEnded}
-              onPress={() => void endShow()}
-              secondary
-            />
-            {pendingItem ? (
+              {managedDescription.replace(/category:[^\n]*\n?/i, "").trim() ? (
+                <Text style={styles.bodyText}>
+                  {managedDescription.replace(/category:[^\n]*\n?/i, "").trim()}
+                </Text>
+              ) : null}
+              <Text style={styles.meta}>
+                {managedStartsAt
+                  ? `Scheduled: ${new Date(managedStartsAt).toLocaleString()}`
+                  : "Schedule: starts when you pin the first auction (the show payload does not return a saved starts_at, and there is no edit-show endpoint yet — set the schedule at creation)."}
+              </Text>
+              <Text style={styles.meta}>
+                {showItems.length} listings · {draftAuctions.length} draft
+                auctions · {buyNowListings.length} Buy Now ·{" "}
+                {giveawayListings.length} giveaway
+              </Text>
+              <ActionButton title="Orders" secondary disabled={busy} onPress={openOrders} />
               <ActionButton
-                title={
-                  pendingItems.length > 1
-                    ? `Retry settlement (${pendingItems.length} items)`
-                    : pendingItem.settlement_status === "failed"
-                      ? "Retry settlement (failed)"
-                      : "Retry settlement"
-                }
+                title="Create another show"
+                secondary
                 disabled={busy}
-                onPress={() => void retrySettlement()}
+                onPress={createAnother}
               />
+            </View>
+          ) : (
+            <>
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Show setup</Text>
+                <Text style={styles.fieldLabel}>Show title</Text>
+                <TextInput
+                  value={showTitle}
+                  onChangeText={setShowTitle}
+                  accessibilityLabel="Show title"
+                  placeholder="Show title"
+                  placeholderTextColor={colors.muted}
+                  style={styles.input}
+                />
+                <Text style={styles.fieldLabel}>Category</Text>
+                <View style={styles.chipRow}>
+                  {CATEGORIES.filter(
+                    (entry) =>
+                      entry !== "For You" && entry !== "Trending" && entry !== "Live Now",
+                  ).map((entry) => (
+                    <Chip
+                      key={entry}
+                      label={entry}
+                      selected={showCategory === entry}
+                      onPress={() => setShowCategory(entry)}
+                    />
+                  ))}
+                </View>
+                <Text style={styles.fieldLabel}>Description</Text>
+                <TextInput
+                  value={showDescription}
+                  onChangeText={setShowDescription}
+                  accessibilityLabel="Show description"
+                  placeholder="What are you selling? (optional)"
+                  placeholderTextColor={colors.muted}
+                  multiline
+                  style={[styles.input, styles.multiline]}
+                />
+                <Text style={styles.fieldLabel}>Schedule (optional)</Text>
+                <View style={styles.row}>
+                  <TextInput
+                    value={scheduleDate}
+                    onChangeText={setScheduleDate}
+                    accessibilityLabel="Schedule date YYYY-MM-DD"
+                    placeholder="Date YYYY-MM-DD"
+                    autoCapitalize="none"
+                    placeholderTextColor={colors.muted}
+                    style={[styles.input, styles.halfInput]}
+                  />
+                  <TextInput
+                    value={scheduleTime}
+                    onChangeText={setScheduleTime}
+                    accessibilityLabel="Schedule time HH:MM"
+                    placeholder="Time HH:MM (24h)"
+                    autoCapitalize="none"
+                    placeholderTextColor={colors.muted}
+                    style={[styles.input, styles.halfInput]}
+                  />
+                </View>
+                <Text style={styles.meta}>
+                  Sent as starts_at with your timezone. Leave blank to go
+                  live whenever you pin the first auction. Next: add
+                  listings, then Create show.
+                </Text>
+                <ActionButton
+                  title="Next: listings ›"
+                  secondary
+                  disabled={busy}
+                  onPress={() => setTab("listings")}
+                />
+              </View>
+              <View style={styles.card}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle demo tools"
+                  accessibilityState={{ expanded: demoToolsOpen }}
+                  onPress={() => setDemoToolsOpen((open) => !open)}
+                  style={({ pressed }) => pressed && styles.pressed}
+                >
+                  <Text style={styles.sectionTitle}>
+                    Demo tools {demoToolsOpen ? "▾" : "▸"}
+                  </Text>
+                </Pressable>
+                {demoToolsOpen ? (
+                  <>
+                    <Text style={styles.meta}>
+                      Buyer login joins the seeded demo show. Use that same
+                      show here, otherwise Seller and Buyer end up in
+                      different rooms.
+                    </Text>
+                    <ActionButton
+                      title="Use seeded demo show"
+                      disabled={busy}
+                      onPress={() => void useDemoShow()}
+                    />
+                    <ActionButton
+                      title={resetConfirm ? "Tap again to confirm reset" : "Reset demo show"}
+                      secondary
+                      disabled={busy}
+                      onPress={resetDemoShow}
+                    />
+                  </>
+                ) : null}
+              </View>
+            </>
+          )
+        ) : null}
+
+        {tab === "listings" ? (
+          managedShowId ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Listings queue</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipRow}
+              >
+                {(
+                  [
+                    { key: "all", label: `All (${showItems.length})` },
+                    { key: "auction", label: "Auction" },
+                    { key: "buy_now", label: "Buy Now" },
+                    { key: "giveaway", label: "Giveaway" },
+                    { key: "sold", label: "Sold" },
+                  ] as { key: ListingFilter; label: string }[]
+                ).map((entry) => (
+                  <Chip
+                    key={entry.key}
+                    label={entry.label}
+                    selected={listingFilter === entry.key}
+                    onPress={() => setListingFilter(entry.key)}
+                  />
+                ))}
+              </ScrollView>
+              {visibleListings.length === 0 ? (
+                <Text style={styles.meta}>
+                  No listings match this filter yet. Add one below.
+                </Text>
+              ) : (
+                visibleListings.map((item) =>
+                  listingRow(
+                    item,
+                    showItems.findIndex((entry) => entry.item_id === item.item_id),
+                  ),
+                )
+              )}
+              {adding ? (
+                <View style={styles.editorBox}>
+                  <Text style={styles.itemHeading}>New listing</Text>
+                  <ListingEditor draft={addDraft} onChange={setAddDraft} />
+                  <ActionButton
+                    title="Add listing to show"
+                    accent
+                    disabled={busy || showEnded}
+                    onPress={() => void addListing()}
+                  />
+                  <ActionButton
+                    title="Cancel"
+                    secondary
+                    disabled={busy}
+                    onPress={() => setAdding(false)}
+                  />
+                </View>
+              ) : (
+                <ActionButton
+                  title="+ Add listing"
+                  secondary
+                  disabled={busy || showEnded}
+                  onPress={() => {
+                    setAdding(true);
+                    setEditingId(null);
+                  }}
+                />
+              )}
+              {showEnded ? (
+                <Text style={styles.meta}>
+                  Show ended — listings can no longer be added or edited.
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Listings for the new show</Text>
+              <Text style={styles.meta}>
+                Mix Auction (60s timed, sudden death), Buy Now (fixed
+                price, quantity) and Giveaway (free prize) listings.
+                Blank shipping fields inherit your Shipping tab defaults.
+              </Text>
+              {drafts.map((draft, index) => (
+                <View key={index} style={styles.editorBox}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.itemHeading}>
+                      Listing {index + 1} · {listingTypeLabel(draft.listing_type)}
+                    </Text>
+                    {drafts.length > 1 ? (
+                      <SmallButton
+                        title="Remove"
+                        danger
+                        disabled={busy}
+                        onPress={() =>
+                          setDrafts((current) =>
+                            current.filter((_, entryIndex) => entryIndex !== index),
+                          )
+                        }
+                      />
+                    ) : null}
+                  </View>
+                  <ListingEditor
+                    draft={draft}
+                    onChange={(next) =>
+                      setDrafts((current) =>
+                        current.map((entry, entryIndex) =>
+                          entryIndex === index ? next : entry,
+                        ),
+                      )
+                    }
+                  />
+                </View>
+              ))}
+              <View style={styles.actionRow}>
+                {LISTING_TYPES.map((entry) => (
+                  <SmallButton
+                    key={entry.key}
+                    title={`+ ${entry.label}`}
+                    disabled={busy}
+                    onPress={() =>
+                      setDrafts((current) => [...current, emptyDraft(entry.key)])
+                    }
+                  />
+                ))}
+              </View>
+              <Text style={styles.meta}>
+                Prototype note: no commission is charged in demo mode.
+                Live selling fees will be shown here before real payments
+                switch on.
+              </Text>
+              <ActionButton
+                title="Create show"
+                accent
+                disabled={busy}
+                onPress={() => void schedule()}
+              />
+            </View>
+          )
+        ) : null}
+
+        {tab === "giveaway" ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Giveaway</Text>
+            <Text style={styles.meta}>
+              {viewerCount != null
+                ? `${viewerCount} viewer${viewerCount === 1 ? "" : "s"} in the room — the winner is picked at random from viewers watching live.`
+                : "Winner is picked at random from viewers watching live."}{" "}
+              Giveaways run only while the show is live.
+            </Text>
+            {!managedShowId ? (
+              <>
+                <Text style={styles.meta}>
+                  Add a Giveaway listing in the Listings tab before
+                  creating the show, or create the show first and add one
+                  after.
+                </Text>
+                <ActionButton
+                  title="Add giveaway listing"
+                  secondary
+                  disabled={busy}
+                  onPress={() => {
+                    setDrafts((current) => [...current, emptyDraft("giveaway")]);
+                    setTab("listings");
+                  }}
+                />
+              </>
+            ) : giveawayListings.length === 0 ? (
+              <>
+                <Text style={styles.meta}>
+                  No giveaway listings in this show yet. Prepare one so
+                  buyers see the prize in the Shop sheet.
+                </Text>
+                <ActionButton
+                  title="Add giveaway listing"
+                  secondary
+                  disabled={busy || showEnded}
+                  onPress={() => {
+                    setAddDraft(emptyDraft("giveaway"));
+                    setAdding(true);
+                    setListingFilter("giveaway");
+                    setTab("listings");
+                  }}
+                />
+              </>
+            ) : (
+              giveawayListings.map((item) => (
+                <View key={item.item_id} style={styles.listingRow}>
+                  <View style={styles.listingThumb}>
+                    <ItemImage imageUrl={item.image_url} title={item.title} height={52} />
+                  </View>
+                  <View style={styles.listingInfo}>
+                    <Text numberOfLines={1} style={styles.listingTitle}>
+                      🎁 {item.title}
+                    </Text>
+                    <Text style={styles.meta}>
+                      {[
+                        `Qty left ${item.quantity ?? 1}`,
+                        item.giveaway_followers_only
+                          ? "Followers only"
+                          : "Everyone watching",
+                        conditionLabel(item.condition),
+                        shippingLabel(item, showCurrency),
+                        item.winner_name ? `Won by ${item.winner_name}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                    <View style={styles.actionRow}>
+                      <SmallButton
+                        title={showLive ? "Run giveaway" : "Run (go live first)"}
+                        accent
+                        disabled={
+                          busy ||
+                          !showLive ||
+                          item.status !== "draft" ||
+                          (item.quantity ?? 1) <= 0
+                        }
+                        onPress={() => void runGiveawayListing(item)}
+                      />
+                      <SmallButton
+                        title="Edit in Listings"
+                        disabled={busy}
+                        onPress={() => {
+                          setListingFilter("giveaway");
+                          setTab("listings");
+                        }}
+                      />
+                    </View>
+                  </View>
+                </View>
+              ))
+            )}
+            {managedShowId ? (
+              <View style={styles.editorBox}>
+                <Text style={styles.itemHeading}>Instant giveaway (no listing)</Text>
+                <TextInput
+                  value={adhocGiveawayTitle}
+                  onChangeText={setAdhocGiveawayTitle}
+                  accessibilityLabel="Instant giveaway prize title"
+                  placeholder="Prize title"
+                  placeholderTextColor={colors.muted}
+                  style={styles.input}
+                />
+                <ActionButton
+                  title={showLive ? "Run instant giveaway" : "Run instant giveaway (go live first)"}
+                  secondary
+                  disabled={busy || !showLive}
+                  onPress={() => void runAdhocGiveaway()}
+                />
+              </View>
             ) : null}
-            <ActionButton
-              title={
-                resetConfirm
-                  ? "Tap again to confirm reset"
-                  : "Reset demo show"
-              }
-              secondary
-              disabled={busy}
-              onPress={resetDemoShow}
+          </View>
+        ) : null}
+
+        {tab === "shipping" ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Shipping settings</Text>
+            <Text style={styles.meta}>
+              Your default shipping profile. New listings inherit these
+              unless overridden in the listing editor; orders snapshot the
+              listing shipping at sale time.
+            </Text>
+            {shipError ? <Text style={styles.error}>{shipError}</Text> : null}
+            {!shipLoaded && !shipError ? (
+              <ActivityIndicator color={colors.text} />
+            ) : null}
+            <Text style={styles.fieldLabel}>Profile name</Text>
+            <TextInput
+              value={shipProfile}
+              onChangeText={setShipProfile}
+              accessibilityLabel="Shipping profile name"
+              placeholder="e.g. Standard parcel"
+              placeholderTextColor={colors.muted}
+              style={styles.input}
             />
+            <View style={styles.row}>
+              <View style={styles.halfInput}>
+                <Text style={styles.fieldLabel}>Default weight (g)</Text>
+                <TextInput
+                  value={shipWeight}
+                  onChangeText={setShipWeight}
+                  accessibilityLabel="Default shipping weight in grams"
+                  placeholder="500"
+                  keyboardType="number-pad"
+                  placeholderTextColor={colors.muted}
+                  style={styles.input}
+                />
+              </View>
+              <View style={styles.halfInput}>
+                <Text style={styles.fieldLabel}>Default cost (₹)</Text>
+                <TextInput
+                  value={shipCost}
+                  onChangeText={setShipCost}
+                  accessibilityLabel="Default shipping cost in rupees"
+                  placeholder="49"
+                  keyboardType="decimal-pad"
+                  placeholderTextColor={colors.muted}
+                  style={styles.input}
+                />
+              </View>
+            </View>
+            <Text style={styles.fieldLabel}>Shipping paid by</Text>
+            <View style={styles.chipRow}>
+              {(
+                [
+                  { key: "buyer", label: "Buyer" },
+                  { key: "seller", label: "Seller" },
+                  { key: "free", label: "Free" },
+                ] as { key: PaidBy; label: string }[]
+              ).map((entry) => (
+                <Chip
+                  key={entry.key}
+                  label={entry.label}
+                  selected={shipPaidBy === entry.key}
+                  onPress={() => setShipPaidBy(entry.key)}
+                />
+              ))}
+            </View>
+            <View style={styles.row}>
+              <View style={styles.halfInput}>
+                <Text style={styles.fieldLabel}>Dispatch (days)</Text>
+                <TextInput
+                  value={shipDispatch}
+                  onChangeText={setShipDispatch}
+                  accessibilityLabel="Dispatch days"
+                  placeholder="2"
+                  keyboardType="number-pad"
+                  placeholderTextColor={colors.muted}
+                  style={styles.input}
+                />
+              </View>
+              <View style={styles.halfInput}>
+                <Text style={styles.fieldLabel}>Carrier</Text>
+                <TextInput
+                  value={shipCarrier}
+                  onChangeText={setShipCarrier}
+                  accessibilityLabel="Carrier"
+                  placeholder="e.g. Delhivery (optional)"
+                  placeholderTextColor={colors.muted}
+                  style={styles.input}
+                />
+              </View>
+            </View>
             <ActionButton
-              title={showEnded ? "View post-show orders" : "Post-show orders"}
+              title="Save shipping settings"
+              accent
               disabled={busy}
-              onPress={() =>
-                router.push({
-                  pathname: "/orders/[showId]",
-                  params: { showId: managedShowId },
-                })
-              }
-              secondary
+              onPress={() => void saveShippingSettings()}
             />
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Create another show"
-            style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-            onPress={() => {
-              previousActiveRef.current = null;
-              announcedResultRef.current = "";
-              setActiveItem("");
-              setActiveItemId(null);
-              setShowStatus("");
-              setShowItems([]);
-              setSelectedItemId(null);
-              setResetConfirm(false);
-              setMessage("");
-              setManagedShowId("");
-            }}
-          >
-            <Text style={styles.secondaryText}>Create another show</Text>
-          </Pressable>
-        </>
-      )}
-      {busy ? <ActivityIndicator color={colors.text} /> : null}
-      {message ? (
-        <View style={styles.messageBox}>
-          <Text accessibilityRole="alert" style={styles.message}>{message}</Text>
-        </View>
-      ) : null}
-      {error ? (
-        <View style={styles.errorBox}>
-          <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
-        </View>
-      ) : null}
-    </ScrollView>
-    <BottomTabBar active="sell" />
+        ) : null}
+
+        {tab === "live" ? (
+          !managedShowId ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Go Live</Text>
+              <Text style={styles.meta}>
+                Create a show in Show setup + Listings, or use the demo
+                show, then pin an auction here to go live.
+              </Text>
+              <ActionButton
+                title="Use seeded demo show"
+                disabled={busy}
+                onPress={() => void useDemoShow()}
+              />
+              <ActionButton
+                title="Create a show"
+                secondary
+                disabled={busy}
+                onPress={() => setTab("setup")}
+              />
+            </View>
+          ) : (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Go Live</Text>
+              <View
+                style={[
+                  styles.banner,
+                  itemIsLive && !showEnded ? styles.bannerLive : styles.bannerHint,
+                ]}
+              >
+                <Text style={itemIsLive && !showEnded ? styles.activeItem : styles.notLive}>
+                  {liveBanner}
+                </Text>
+              </View>
+              {draftAuctions.length > 0 ? (
+                <>
+                  <Text style={styles.fieldLabel}>Draft auctions — tap to select</Text>
+                  {draftAuctions.map((item) => (
+                    <Pressable
+                      key={item.item_id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select ${item.title} to start its auction`}
+                      accessibilityState={{ selected: selectedItemId === item.item_id }}
+                      disabled={busy}
+                      onPress={() => setSelectedItemId(item.item_id)}
+                      style={({ pressed }) => [
+                        styles.selectRow,
+                        selectedItemId === item.item_id && styles.selectRowSelected,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <View style={styles.listingThumb}>
+                        <ItemImage imageUrl={item.image_url} title={item.title} height={44} />
+                      </View>
+                      <View style={styles.listingInfo}>
+                        <Text numberOfLines={1} style={styles.listingTitle}>
+                          {item.title}
+                        </Text>
+                        <Text style={styles.meta}>
+                          Starts {formatPrice(item.starting_price, showCurrency)}
+                          {shippingLabel(item, showCurrency)
+                            ? ` · ${shippingLabel(item, showCurrency)}`
+                            : ""}
+                        </Text>
+                      </View>
+                      <Text style={styles.meta}>
+                        {selectedItemId === item.item_id ? "Selected ✓" : "Select"}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </>
+              ) : (
+                <Text style={styles.meta}>
+                  No draft auctions left. Buy Now / giveaway listings run
+                  from the live room Shop sheet and Giveaway tab.
+                </Text>
+              )}
+              <ActionButton
+                title={
+                  showEnded
+                    ? "Show ended"
+                    : itemIsLive
+                      ? "Auction live — wait for it to end"
+                      : selectedItemId
+                        ? "Pin & start selected auction"
+                        : "Select an auction above to start"
+                }
+                accent
+                disabled={busy || showEnded || auctionBlocking || !selectedItemId}
+                onPress={startSelected}
+              />
+              <ActionButton
+                title={
+                  auctionBlocking
+                    ? "Pin next item (after current auction ends)"
+                    : draftAuctions.length
+                      ? "Pin and start next auction"
+                      : "No draft auctions left"
+                }
+                secondary
+                disabled={busy || showEnded || auctionBlocking || !draftAuctions.length}
+                onPress={() => void startItem()}
+              />
+              <ActionButton
+                title={itemIsLive || showLive ? "Open live stream" : "Open live room (camera setup)"}
+                disabled={busy}
+                onPress={openLiveRoom}
+              />
+              <ActionButton
+                title="Orders"
+                secondary
+                disabled={busy}
+                onPress={openOrders}
+              />
+              {pendingItem ? (
+                <ActionButton
+                  title={
+                    pendingItems.length > 1
+                      ? `Retry settlement (${pendingItems.length} items)`
+                      : pendingItem.settlement_status === "failed"
+                        ? "Retry settlement (failed)"
+                        : "Retry settlement"
+                  }
+                  disabled={busy}
+                  onPress={() => void retrySettlement()}
+                />
+              ) : null}
+              <ActionButton
+                title={showEnded ? "Show ended" : "End show"}
+                secondary
+                disabled={busy || showEnded}
+                onPress={() => void endShow()}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Toggle demo tools"
+                accessibilityState={{ expanded: demoToolsOpen }}
+                onPress={() => setDemoToolsOpen((open) => !open)}
+                style={({ pressed }) => pressed && styles.pressed}
+              >
+                <Text style={styles.sectionTitle}>
+                  Demo tools {demoToolsOpen ? "▾" : "▸"}
+                </Text>
+              </Pressable>
+              {demoToolsOpen ? (
+                <>
+                  <ActionButton
+                    title={resetConfirm ? "Tap again to confirm reset" : "Reset demo show"}
+                    secondary
+                    disabled={busy}
+                    onPress={resetDemoShow}
+                  />
+                  <ActionButton
+                    title="Create another show"
+                    secondary
+                    disabled={busy}
+                    onPress={createAnother}
+                  />
+                </>
+              ) : null}
+            </View>
+          )
+        ) : null}
+      </ScrollView>
+      <BottomTabBar active="sell" />
     </View>
+  );
+}
+
+function ListingEditor({
+  draft,
+  onChange,
+}: {
+  draft: ListingDraft;
+  onChange: (draft: ListingDraft) => void;
+}) {
+  const set = (patch: Partial<ListingDraft>) => onChange({ ...draft, ...patch });
+  return (
+    <View style={styles.editorFields}>
+      <View style={styles.segmented}>
+        {LISTING_TYPES.map((entry) => (
+          <Pressable
+            key={entry.key}
+            accessibilityRole="button"
+            accessibilityLabel={`Listing type ${entry.label}`}
+            accessibilityState={{ selected: draft.listing_type === entry.key }}
+            onPress={() => set({ listing_type: entry.key })}
+            style={({ pressed }) => [
+              styles.segment,
+              draft.listing_type === entry.key && styles.segmentSelected,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                draft.listing_type === entry.key && styles.segmentTextSelected,
+              ]}
+            >
+              {entry.label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={styles.meta}>
+        {draft.listing_type === "auction"
+          ? "Timed bidding · 60s fixed timer · sudden death (timer never extends)"
+          : draft.listing_type === "buy_now"
+            ? "Fixed price — buyers purchase during the live show until quantity runs out."
+            : "Free prize — run it live and a viewer is picked at random."}
+      </Text>
+      <TextInput
+        value={draft.title}
+        onChangeText={(title) => set({ title })}
+        accessibilityLabel="Listing title"
+        placeholder="Listing title"
+        placeholderTextColor={colors.muted}
+        style={styles.input}
+      />
+      <TextInput
+        value={draft.description}
+        onChangeText={(description) => set({ description })}
+        accessibilityLabel="Listing description"
+        placeholder="Description (optional)"
+        placeholderTextColor={colors.muted}
+        multiline
+        style={[styles.input, styles.multiline]}
+      />
+      <TextInput
+        value={draft.image_url}
+        onChangeText={(image_url) => set({ image_url })}
+        accessibilityLabel="Listing image URL"
+        placeholder="Product image link (https://...)"
+        autoCapitalize="none"
+        keyboardType="url"
+        placeholderTextColor={colors.muted}
+        style={styles.input}
+      />
+      {draft.image_url.trim() ? (
+        <ItemImage
+          imageUrl={draft.image_url}
+          title={draft.title.trim() || "Listing"}
+          height={110}
+        />
+      ) : (
+        <Text style={styles.meta}>
+          No image yet — buyers bid/buy more when they can see the item.
+        </Text>
+      )}
+      <View style={styles.row}>
+        {draft.listing_type !== "giveaway" ? (
+          <View style={styles.halfInput}>
+            <Text style={styles.fieldLabel}>
+              {draft.listing_type === "buy_now" ? "Buy Now price (₹)" : "Starting price (₹)"}
+            </Text>
+            <TextInput
+              value={draft.starting_price}
+              onChangeText={(starting_price) => set({ starting_price })}
+              accessibilityLabel={
+                draft.listing_type === "buy_now"
+                  ? "Buy Now price in rupees"
+                  : "Starting price in rupees"
+              }
+              placeholder="Price (₹)"
+              keyboardType="decimal-pad"
+              placeholderTextColor={colors.muted}
+              style={styles.input}
+            />
+          </View>
+        ) : null}
+        {draft.listing_type === "auction" ? (
+          <View style={styles.halfInput}>
+            <Text style={styles.fieldLabel}>Min increment (₹)</Text>
+            <TextInput
+              value={draft.min_increment}
+              onChangeText={(min_increment) => set({ min_increment })}
+              accessibilityLabel="Minimum increment in rupees"
+              placeholder="Min increment (₹)"
+              keyboardType="decimal-pad"
+              placeholderTextColor={colors.muted}
+              style={styles.input}
+            />
+          </View>
+        ) : null}
+        <View style={styles.halfInput}>
+          <Text style={styles.fieldLabel}>Quantity</Text>
+          <TextInput
+            value={draft.quantity}
+            onChangeText={(quantity) => set({ quantity })}
+            accessibilityLabel="Quantity"
+            placeholder="1"
+            keyboardType="number-pad"
+            placeholderTextColor={colors.muted}
+            style={styles.input}
+          />
+        </View>
+      </View>
+      <Text style={styles.fieldLabel}>Condition</Text>
+      <View style={styles.chipRow}>
+        {CONDITIONS.map((condition) => (
+          <Chip
+            key={condition || "none"}
+            label={condition ? conditionLabel(condition) ?? condition : "Not set"}
+            selected={draft.condition === condition}
+            onPress={() => set({ condition })}
+          />
+        ))}
+      </View>
+      <Text style={styles.fieldLabel}>Category</Text>
+      <View style={styles.chipRow}>
+        <Chip
+          label="Not set"
+          selected={!draft.category}
+          onPress={() => set({ category: "" })}
+        />
+        {PRODUCT_CATEGORIES.map((category) => (
+          <Chip
+            key={category}
+            label={category}
+            selected={draft.category === category}
+            onPress={() => set({ category })}
+          />
+        ))}
+      </View>
+      <Text style={styles.fieldLabel}>Shipping (blank = your Shipping defaults)</Text>
+      <View style={styles.row}>
+        <View style={styles.halfInput}>
+          <TextInput
+            value={draft.shipping_cost}
+            onChangeText={(shipping_cost) => set({ shipping_cost })}
+            accessibilityLabel="Shipping cost in rupees"
+            placeholder="Cost (₹)"
+            keyboardType="decimal-pad"
+            placeholderTextColor={colors.muted}
+            style={styles.input}
+          />
+        </View>
+        <View style={styles.halfInput}>
+          <TextInput
+            value={draft.weight_grams}
+            onChangeText={(weight_grams) => set({ weight_grams })}
+            accessibilityLabel="Weight in grams"
+            placeholder="Weight (g)"
+            keyboardType="number-pad"
+            placeholderTextColor={colors.muted}
+            style={styles.input}
+          />
+        </View>
+      </View>
+      <TextInput
+        value={draft.shipping_profile_name}
+        onChangeText={(shipping_profile_name) => set({ shipping_profile_name })}
+        accessibilityLabel="Shipping profile name"
+        placeholder="Shipping profile (optional, e.g. Standard parcel)"
+        placeholderTextColor={colors.muted}
+        style={styles.input}
+      />
+      <View style={styles.chipRow}>
+        {(
+          [
+            { key: "", label: "Paid by: default" },
+            { key: "buyer", label: "Buyer pays" },
+            { key: "seller", label: "Seller pays" },
+            { key: "free", label: "Free shipping" },
+          ] as { key: PaidBy; label: string }[]
+        ).map((entry) => (
+          <Chip
+            key={entry.key || "default"}
+            label={entry.label}
+            selected={draft.shipping_paid_by === entry.key}
+            onPress={() => set({ shipping_paid_by: entry.key })}
+          />
+        ))}
+      </View>
+      {draft.listing_type === "giveaway" ? (
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel="Giveaway followers only"
+          accessibilityState={{ checked: draft.giveaway_followers_only }}
+          onPress={() =>
+            set({ giveaway_followers_only: !draft.giveaway_followers_only })
+          }
+          style={({ pressed }) => [
+            styles.toggleRow,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.toggleText}>
+            Followers only {draft.giveaway_followers_only ? "· On" : "· Off"}
+          </Text>
+          <Text style={styles.meta}>
+            {draft.giveaway_followers_only
+              ? "Only followers watching live can win."
+              : "Everyone watching live can win."}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function Chip({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.chip,
+        selected && styles.chipSelected,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function SmallButton({
+  title,
+  onPress,
+  disabled,
+  accent = false,
+  danger = false,
+  accessibilityLabel,
+}: {
+  title: string;
+  onPress: () => void;
+  disabled?: boolean;
+  accent?: boolean;
+  danger?: boolean;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityState={{ disabled: Boolean(disabled) }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.smallButton,
+        accent && styles.smallButtonAccent,
+        danger && styles.smallButtonDanger,
+        pressed && styles.pressed,
+        disabled && styles.disabled,
+      ]}
+    >
+      <Text
+        style={[
+          styles.smallButtonText,
+          accent && styles.smallButtonAccentText,
+          danger && styles.smallButtonDangerText,
+        ]}
+      >
+        {title}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -931,7 +2069,6 @@ function ActionButton({
   onPress: () => void;
   disabled: boolean;
   secondary?: boolean;
-  /** Yellow accent CTA (start auction). Default is the black pill. */
   accent?: boolean;
 }) {
   return (
@@ -971,28 +2108,137 @@ const styles = StyleSheet.create({
     maxWidth: 430,
     alignSelf: "center",
     backgroundColor: colors.background,
-    padding: spacing.xl,
-    gap: spacing.md,
+    padding: spacing.lg,
+    gap: spacing.sm,
   },
   eyebrow: { ...typography.eyebrow },
   heading: { ...typography.heading },
-  subheading: { ...typography.subheading, marginBottom: spacing.sm },
-  card: { ...card, gap: spacing.md },
+  subheading: { ...typography.subheading },
+  card: { ...card, gap: spacing.sm, padding: spacing.md },
   sectionTitle: { ...typography.sectionTitle },
-  itemEditor: {
+  fieldLabel: { ...typography.label, fontSize: 11 },
+  bodyText: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
+  meta: { color: colors.muted, fontSize: 11, lineHeight: 15 },
+  input: { ...input, paddingVertical: 8 },
+  multiline: { minHeight: 56, textAlignVertical: "top" },
+  row: { flexDirection: "row", gap: 8 },
+  rowBetween: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  halfInput: { flex: 1, gap: 4 },
+  tabRow: { gap: 6, paddingVertical: 2 },
+  tab: {
+    minHeight: 38,
+    justifyContent: "center",
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 13,
+  },
+  tabSelected: { backgroundColor: colors.text, borderColor: colors.text },
+  tabText: { color: colors.textSecondary, fontWeight: "700", fontSize: 12 },
+  tabTextSelected: { color: colors.onAccent },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  chip: {
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    backgroundColor: colors.surface,
+  },
+  chipSelected: { backgroundColor: colors.text, borderColor: colors.text },
+  chipText: { color: colors.textSecondary, fontWeight: "700", fontSize: 11 },
+  chipTextSelected: { color: colors.onAccent },
+  segmented: {
+    flexDirection: "row",
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.pill,
+    overflow: "hidden",
+  },
+  segment: {
+    flex: 1,
+    minHeight: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.surface,
+  },
+  segmentSelected: { backgroundColor: colors.yellow },
+  segmentText: { color: colors.textSecondary, fontWeight: "700", fontSize: 12 },
+  segmentTextSelected: { color: colors.onYellow },
+  editorBox: {
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surfaceRaised,
     borderRadius: radii.md,
-    padding: spacing.md,
+    padding: spacing.sm,
     gap: spacing.sm,
   },
-  itemHeading: { color: colors.textSecondary, fontWeight: "700" },
-  input: { ...input },
-  row: { flexDirection: "row", gap: 8 },
-  halfInput: { flex: 1 },
+  editorFields: { gap: spacing.sm },
+  itemHeading: { color: colors.textSecondary, fontWeight: "700", fontSize: 12 },
+  listingRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    padding: spacing.sm,
+    backgroundColor: colors.surface,
+  },
+  listingThumb: { width: 52, height: 52, borderRadius: radii.md, overflow: "hidden" },
+  listingInfo: { flex: 1, minWidth: 0, gap: 3 },
+  listingTitle: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  badgeRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  typeBadge: {
+    borderRadius: radii.pill,
+    backgroundColor: colors.yellowSoft,
+    borderWidth: 1,
+    borderColor: colors.yellow,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  typeBadgeText: { color: colors.text, fontSize: 10, fontWeight: "800" },
+  actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 },
+  smallButton: {
+    minHeight: 34,
+    justifyContent: "center",
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 11,
+  },
+  smallButtonAccent: { backgroundColor: colors.yellow, borderColor: colors.yellow },
+  smallButtonDanger: { borderColor: colors.danger },
+  smallButtonText: { color: colors.text, fontWeight: "700", fontSize: 11 },
+  smallButtonAccentText: { color: colors.onYellow },
+  smallButtonDangerText: { color: colors.danger },
+  selectRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    padding: spacing.sm,
+  },
+  selectRowSelected: { borderColor: colors.yellow, backgroundColor: colors.yellowSoft },
+  toggleRow: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    padding: spacing.sm,
+    gap: 2,
+    backgroundColor: colors.surface,
+  },
+  toggleText: { color: colors.text, fontWeight: "700", fontSize: 12 },
   button: {
-    minHeight: 52,
+    minHeight: 46,
     justifyContent: "center",
     alignItems: "center",
     borderRadius: radii.pill,
@@ -1002,65 +2248,33 @@ const styles = StyleSheet.create({
   buttonText: { color: colors.onAccent, fontWeight: "700", fontSize: 12 },
   accentButton: { backgroundColor: colors.yellow },
   accentButtonText: { color: colors.onYellow },
-  fieldLabel: { ...typography.label },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  chip: {
-    borderRadius: radii.pill,
+  secondaryButton: {
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.borderStrong,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    backgroundColor: colors.surface,
   },
-  chipSelected: { backgroundColor: colors.text, borderColor: colors.text },
-  chipText: { color: colors.textSecondary, fontWeight: "700", fontSize: 12 },
-  chipTextSelected: { color: colors.onAccent, fontWeight: "700" },
-  listingType: {
-    borderRadius: radii.md,
-    backgroundColor: colors.yellowSoft,
-    borderWidth: 1,
-    borderColor: colors.yellow,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  listingTypeText: { color: colors.text, fontWeight: "700", fontSize: 12 },
-  banner: { borderRadius: radii.md, padding: spacing.md },
+  secondaryText: { color: colors.text, fontWeight: "700", fontSize: 12 },
+  banner: { borderRadius: radii.md, padding: spacing.sm },
   bannerLive: { backgroundColor: "#fef2f2", borderWidth: 1, borderColor: colors.live },
   bannerHint: { backgroundColor: colors.yellowSoft, borderWidth: 1, borderColor: colors.yellow },
-  secondaryButton: {
-    minHeight: 48,
-    justifyContent: "center",
-    alignItems: "center",
-    borderRadius: radii.pill,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  secondaryText: { color: colors.text, fontWeight: "700" },
+  activeItem: { color: colors.live, fontWeight: "700", fontSize: 12, lineHeight: 18 },
+  notLive: { color: colors.text, fontWeight: "700", fontSize: 12, lineHeight: 18 },
   pressed: { opacity: 0.75 },
-  disabled: { opacity: 0.55 },
-  activeItem: { color: colors.live, fontWeight: "700", fontSize: 12, lineHeight: 22 },
-  notLive: { color: colors.text, fontWeight: "700", fontSize: 12, lineHeight: 21 },
-  subtle: { color: colors.muted, fontSize: 11 },
+  disabled: { opacity: 0.5 },
   messageBox: {
     borderWidth: 1,
     borderColor: colors.success,
     borderRadius: radii.md,
-    padding: spacing.md,
+    padding: spacing.sm,
     backgroundColor: "#f0fdf4",
   },
-  message: { color: colors.success, fontWeight: "700", lineHeight: 20 },
+  message: { color: colors.success, fontWeight: "700", fontSize: 12, lineHeight: 17 },
   errorBox: {
     borderWidth: 1,
     borderColor: colors.danger,
     borderRadius: radii.md,
-    padding: spacing.md,
+    padding: spacing.sm,
     backgroundColor: "#fef2f2",
   },
-  error: { color: colors.danger, fontWeight: "700", lineHeight: 20 },
-  repairCard: { backgroundColor: colors.yellowSoft, borderWidth: 1, borderColor: colors.yellow, borderRadius: radii.lg, padding: spacing.md, gap: 4 },
-  repairTitle: { color: colors.text, fontWeight: "700", fontSize: 12 },
-  repairBody: { color: colors.textSecondary, lineHeight: 19, fontSize: 12 },
-  commissionNote: { color: colors.muted, fontSize: 11, lineHeight: 17 },
+  error: { color: colors.danger, fontWeight: "700", fontSize: 12, lineHeight: 17 },
 });

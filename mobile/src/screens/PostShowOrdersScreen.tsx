@@ -22,7 +22,12 @@ type OrderItem = {
   title: string;
   image_url?: string | null;
   unit_price: string;
+  quantity?: number;
+  listing_type?: string | null;
   weight: string;
+  weight_grams?: number | null;
+  shipping_cost_cents?: number | null;
+  shipping_paid_by?: string | null;
 };
 
 type SellerOrder = {
@@ -34,9 +39,31 @@ type SellerOrder = {
   total_amount: string;
   currency: string;
   combined_weight: string;
+  combined_weight_grams?: number | null;
+  shipping_status?: string | null;
+  shipping_cost_cents?: number | null;
+  shipping_cost?: string | null;
+  shipping_paid_by?: string | null;
+  shipped_at?: string | null;
   items: OrderItem[];
   tracking_id: string | null;
 };
+
+function shippingStatusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case "label_created": return "Label created";
+    case "shipped": return "Shipped";
+    case "delivered": return "Delivered";
+    case "pending": return "Shipping pending";
+    default: return status ? status.replace(/_/g, " ") : "Shipping pending";
+  }
+}
+
+function paidByLabel(paidBy: string | null | undefined): string {
+  return paidBy === "buyer" ? "paid by buyer"
+    : paidBy === "seller" ? "paid by seller"
+    : paidBy === "free" ? "free shipping" : "";
+}
 
 type PendingSettlement = {
   item_id: string;
@@ -47,9 +74,14 @@ type PendingSettlement = {
   currency: string;
   settlement_status: string;
   retryable: boolean;
+  listing_type?: string | null;
+  shipping_cost_cents?: number | null;
+  shipping_paid_by?: string | null;
+  shipping_status?: string | null;
 };
 
 type OrdersResponse = {
+  show_status?: string;
   orders: SellerOrder[];
   pending_settlements?: PendingSettlement[];
 };
@@ -64,6 +96,7 @@ export function PostShowOrdersScreen() {
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [busyOrder, setBusyOrder] = useState("");
+  const [showStatus, setShowStatus] = useState("");
   const [error, setError] = useState("");
 
   const loadOrders = useCallback(async () => {
@@ -78,6 +111,7 @@ export function PostShowOrdersScreen() {
         authToken,
       );
       setOrders(result.orders);
+      if (result.show_status) setShowStatus(result.show_status);
       setPending(result.pending_settlements ?? []);
       setError("");
     } catch (reason) {
@@ -125,14 +159,44 @@ export function PostShowOrdersScreen() {
     setBusyOrder(orderId);
     setError("");
     try {
-      await apiRequest(
-        `/api/shows/${showId}/orders/${orderId}/label`,
-        authToken,
-        { method: "POST" },
+      const result = await apiRequest<{
+        tracking_id: string;
+        shipping_status: string;
+        prototype?: boolean;
+      }>(`/api/shows/${showId}/orders/${orderId}/label`, authToken, {
+        method: "POST",
+      });
+      setNotice(
+        `Shipping label ready — tracking ${result.tracking_id}` +
+          (result.prototype ? " (prototype label, no carrier charge)" : ""),
       );
       await loadOrders();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to create label");
+    } finally {
+      setBusyOrder("");
+    }
+  };
+
+  const markShipped = async (orderId: string) => {
+    setBusyOrder(orderId);
+    setError("");
+    try {
+      const result = await apiRequest<{
+        tracking_id: string;
+        shipping_status: string;
+        prototype?: boolean;
+      }>(`/api/shows/${showId}/orders/${orderId}/ship`, authToken, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      setNotice(
+        `Marked shipped — tracking ${result.tracking_id}` +
+          (result.prototype ? " (prototype fulfilment)" : ""),
+      );
+      await loadOrders();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to mark shipped");
     } finally {
       setBusyOrder("");
     }
@@ -180,6 +244,13 @@ export function PostShowOrdersScreen() {
               : ""}
           </Text>
           {entry.amount ? <EstimateText inrAmount={Number(entry.amount)} /> : null}
+          {entry.shipping_cost_cents != null ? (
+            <Text style={styles.subtle}>
+              Shipping {formatPrice(String(entry.shipping_cost_cents / 100), entry.currency)}
+              {paidByLabel(entry.shipping_paid_by) ? ` · ${paidByLabel(entry.shipping_paid_by)}` : ""}
+              {" · "}{shippingStatusLabel(entry.shipping_status)}
+            </Text>
+          ) : null}
           <Text style={styles.subtle}>
             The auction ended and the amount is frozen; the order is
             created when payment settlement completes. This page refreshes
@@ -226,7 +297,11 @@ export function PostShowOrdersScreen() {
               <View style={styles.itemText}>
                 <Text style={styles.itemTitle}>{item.title}</Text>
                 <Text style={styles.subtle}>
-                  {item.weight} kg · {formatPrice(item.unit_price, order.currency)}
+                  {item.listing_type === "buy_now" ? "Buy Now · " : item.listing_type === "giveaway" ? "Giveaway · " : ""}
+                  Qty {item.quantity ?? 1} · {item.weight} kg · {formatPrice(item.unit_price, order.currency)}
+                  {item.shipping_cost_cents != null
+                    ? ` · shipping ${formatPrice(String(item.shipping_cost_cents / 100), order.currency)}${paidByLabel(item.shipping_paid_by) ? ` (${paidByLabel(item.shipping_paid_by)})` : ""}`
+                    : ""}
                 </Text>
               </View>
             </View>
@@ -234,6 +309,21 @@ export function PostShowOrdersScreen() {
           <View style={styles.summary}>
             <Text style={styles.summaryText}>Combined weight</Text>
             <Text style={styles.summaryValue}>{order.combined_weight} kg</Text>
+          </View>
+          <View style={styles.summary}>
+            <Text style={styles.summaryText}>Shipping</Text>
+            <Text style={styles.summaryValue}>
+              {order.shipping_cost_cents != null
+                ? `${formatPrice(order.shipping_cost ?? String(order.shipping_cost_cents / 100), order.currency)}${paidByLabel(order.shipping_paid_by) ? ` · ${paidByLabel(order.shipping_paid_by)}` : ""}`
+                : "—"}
+            </Text>
+          </View>
+          <View style={styles.summary}>
+            <Text style={styles.summaryText}>Shipping status</Text>
+            <Text style={styles.summaryValue}>
+              {shippingStatusLabel(order.shipping_status)}
+              {order.shipped_at ? ` · ${new Date(order.shipped_at).toLocaleString()}` : ""}
+            </Text>
           </View>
           <View style={styles.summary}>
             <Text style={styles.summaryText}>Order total</Text>
@@ -244,29 +334,59 @@ export function PostShowOrdersScreen() {
               <EstimateText inrAmount={Number(order.total_amount)} />
             </View>
           </View>
+          {order.tracking_id ? (
+            <Text style={styles.tracking}>Tracking ID: {order.tracking_id}</Text>
+          ) : null}
           {order.status !== "paid" ? (
             <Text style={styles.subtle}>
               Shipping label is available once this order is paid.
             </Text>
-          ) : order.tracking_id ? (
-            <Text style={styles.tracking}>Tracking ID: {order.tracking_id}</Text>
+          ) : order.shipping_status === "shipped" ||
+            order.shipping_status === "delivered" ? (
+            <Text style={styles.subtle}>
+              {shippingStatusLabel(order.shipping_status)} — nothing left to ship for this order.
+            </Text>
           ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Generate shipping label for ${order.buyer_name}`}
-              accessibilityState={{ disabled: busyOrder === order.order_id, busy: busyOrder === order.order_id }}
-              disabled={busyOrder === order.order_id}
-              onPress={() => void createLabel(order.order_id)}
-              style={({ pressed }) => [
-                styles.button,
-                pressed && styles.pressed,
-                busyOrder === order.order_id && styles.disabled,
-              ]}
-            >
-              <Text style={styles.buttonText}>
-                {busyOrder === order.order_id ? "Creating label..." : "Generate shipping label"}
-              </Text>
-            </Pressable>
+            <>
+              {showStatus === "ended" && !order.tracking_id ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Generate shipping label for ${order.buyer_name}`}
+                  accessibilityState={{ disabled: busyOrder === order.order_id, busy: busyOrder === order.order_id }}
+                  disabled={busyOrder === order.order_id}
+                  onPress={() => void createLabel(order.order_id)}
+                  style={({ pressed }) => [
+                    styles.secondaryButton,
+                    pressed && styles.pressed,
+                    busyOrder === order.order_id && styles.disabled,
+                  ]}
+                >
+                  <Text style={styles.secondaryText}>
+                    {busyOrder === order.order_id ? "Creating label..." : "Generate shipping label"}
+                  </Text>
+                </Pressable>
+              ) : showStatus !== "ended" ? (
+                <Text style={styles.subtle}>
+                  Shipping labels unlock after the show ends; you can still mark a paid order shipped.
+                </Text>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Mark order for ${order.buyer_name} as shipped`}
+                accessibilityState={{ disabled: busyOrder === order.order_id, busy: busyOrder === order.order_id }}
+                disabled={busyOrder === order.order_id}
+                onPress={() => void markShipped(order.order_id)}
+                style={({ pressed }) => [
+                  styles.button,
+                  pressed && styles.pressed,
+                  busyOrder === order.order_id && styles.disabled,
+                ]}
+              >
+                <Text style={styles.buttonText}>
+                  {busyOrder === order.order_id ? "Working..." : "Mark as shipped"}
+                </Text>
+              </Pressable>
+            </>
           )}
         </View>
       ))}

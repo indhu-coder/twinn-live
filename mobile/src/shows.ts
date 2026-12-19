@@ -13,6 +13,9 @@ export type ShowSummary = {
   seller_avatar_url?: string | null;
   item_count: number;
   item_titles?: string[];
+  categories?: string[];
+  has_buy_now?: boolean;
+  has_giveaway?: boolean;
   /** True only while an item auction is actually running. */
   is_live?: boolean;
   /** Real presence count while live; null/undefined = unknown. */
@@ -26,6 +29,7 @@ export type ShowSummary = {
     image_url?: string | null;
     starting_price: string;
     status: string;
+    listing_type?: string | null;
   } | null;
   starts_at?: string | null;
   created_at?: string | null;
@@ -129,7 +133,10 @@ export function showCategories(show: ShowSummary): string[] {
         (category) => category.toLowerCase() === tagged.toLowerCase(),
       )
     : undefined;
-  const all = known ? [known, ...matched] : matched;
+  const backend = (show.categories ?? []).filter((category) =>
+    (PRODUCT_CATEGORIES as readonly string[]).includes(category),
+  );
+  const all = [...backend, ...(known ? [known] : []), ...matched];
   return all.length > 0 ? [...new Set(all)] : ["Collectibles"];
 }
 
@@ -154,8 +161,12 @@ export const PRODUCT_CATEGORIES = [
  * "vintage") and a "Signed Baseball Glove" stays Collectibles.
  */
 export function itemCategory(
-  item: Pick<ShowItem, "title" | "description">,
+  item: Pick<ShowItem, "title" | "description" | "category">,
 ): string {
+  const explicit = PRODUCT_CATEGORIES.find(
+    (category) => category.toLowerCase() === (item.category ?? "").toLowerCase(),
+  );
+  if (explicit) return explicit;
   const haystack = `${item.title} ${item.description ?? ""}`.toLowerCase();
   const has = (...words: string[]) =>
     words.some((word) => haystack.includes(word));

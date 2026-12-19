@@ -27,7 +27,74 @@ export type ShowItem = {
   settlement_status?: string | null;
   is_auction_ended?: boolean;
   auction_end_time_ms?: number | null;
+  /** auction | buy_now | giveaway (absent on old backends = auction). */
+  listing_type?: string | null;
+  quantity?: number | null;
+  quantity_available?: number | null;
+  is_available?: boolean;
+  condition?: string | null;
+  category?: string | null;
+  price?: string | null;
+  buy_now_price?: string | null;
+  giveaway_followers_only?: boolean;
+  sort_order?: number | null;
+  weight?: string | null;
+  weight_grams?: number | null;
+  shipping_profile_name?: string | null;
+  shipping_cost_cents?: number | null;
+  shipping_cost?: string | null;
+  shipping_paid_by?: string | null;
+  shipping?: {
+    profile_name?: string | null;
+    weight_grams?: number | null;
+    cost_cents?: number | null;
+    cost?: string | null;
+    paid_by?: string | null;
+    buyer_pays_cents?: number | null;
+    buyer_pays?: string | null;
+    label?: string | null;
+  } | null;
 };
+
+export type ListingType = "auction" | "buy_now" | "giveaway";
+
+export function listingTypeOf(item: Pick<ShowItem, "listing_type">): ListingType {
+  return item.listing_type === "buy_now" || item.listing_type === "giveaway"
+    ? item.listing_type
+    : "auction";
+}
+
+export function listingTypeLabel(type: string | null | undefined): string {
+  return type === "buy_now" ? "Buy Now" : type === "giveaway" ? "Giveaway" : "Auction";
+}
+
+export function conditionLabel(condition: string | null | undefined): string | null {
+  if (!condition) return null;
+  const labels: Record<string, string> = {
+    new: "New", like_new: "Like new", very_good: "Very good",
+    good: "Good", fair: "Fair", poor: "Poor",
+  };
+  return labels[condition] ?? condition.replace(/_/g, " ");
+}
+
+/** Buyer-facing shipping line from the backend snapshot fields. */
+export function shippingLabel(item: ShowItem, currency = "INR"): string | null {
+  if (item.shipping?.label) {
+    // Backend label embeds the raw currency code; reformat buyer-paid
+    // amounts with the app price formatter for consistency.
+    const buyerPays = item.shipping.buyer_pays_cents ?? 0;
+    if (item.shipping.paid_by === "buyer" && buyerPays > 0)
+      return `+ ${formatPrice(String(buyerPays / 100), currency)} shipping`;
+    return item.shipping.label;
+  }
+  if (item.shipping_paid_by === "free") return "Free shipping";
+  if (item.shipping_paid_by === "seller") return "Shipping paid by seller";
+  if (item.shipping_paid_by === "buyer")
+    return (item.shipping_cost_cents ?? 0) > 0
+      ? `+ ${formatPrice(String((item.shipping_cost_cents ?? 0) / 100), currency)} shipping`
+      : "Free shipping";
+  return null;
+}
 
 type Props = {
   items: ShowItem[];
@@ -55,6 +122,9 @@ type Props = {
   /** Local save/bookmark toggle (prototype, on-device). */
   savedItemIds?: Set<string>;
   onToggleSaveItem?: (item: ShowItem) => void;
+  /** Buyer Buy Now purchase (live show, buy_now listings only). */
+  onBuyNow?: (item: ShowItem) => void;
+  buyNowBusyId?: string | null;
 };
 
 export function itemStatusLabel(status: string): string {
@@ -112,6 +182,8 @@ export function ItemGallery({
   endedWinnerName,
   savedItemIds,
   onToggleSaveItem,
+  onBuyNow,
+  buyNowBusyId,
 }: Props) {
   return (
     <View style={styles.window}>
@@ -168,7 +240,7 @@ export function ItemGallery({
               item.winner_name ??
               (isEndedCard && endedHasWinner ? endedWinnerName : null);
             const isSelected = item.item_id === selectedItemId;
-            const selectable = Boolean(onSelectItem) && item.status === "draft";
+            const selectable = Boolean(onSelectItem) && item.status === "draft" && listingTypeOf(item) === "auction";
             const joinable =
               Boolean(onJoinItem) &&
               !auctionEnded &&
@@ -221,6 +293,29 @@ export function ItemGallery({
                         {item.description}
                       </Text>
                     ) : null}
+                    <View style={styles.badgeRow}>
+                      <View style={styles.typeBadge}>
+                        <Text style={styles.typeBadgeText}>
+                          {listingTypeLabel(listingTypeOf(item))}
+                        </Text>
+                      </View>
+                      {listingTypeOf(item) === "giveaway" &&
+                      item.giveaway_followers_only ? (
+                        <Text style={styles.metaText}>Followers only</Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.metaText}>
+                      {[
+                        item.quantity != null
+                          ? `Qty ${item.quantity}`
+                          : null,
+                        conditionLabel(item.condition),
+                        item.category ?? null,
+                        shippingLabel(item, currency),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
                     <Text style={styles.price}>
                       {effectiveStatus === "sold" ||
                       effectiveStatus === "pending" ||
@@ -241,13 +336,23 @@ export function ItemGallery({
                           ? "No bids — unsold"
                           : isActive && winnerName && item.highest_bid
                             ? `Winning bid by ${winnerName} — ${formatPrice(item.highest_bid, currency)}`
-                            : `Starts at ${formatPrice(item.starting_price, currency)}`}
+                            : listingTypeOf(item) === "giveaway"
+                              ? item.status === "sold"
+                                ? "Giveaway awarded"
+                                : "Free giveaway prize"
+                              : listingTypeOf(item) === "buy_now"
+                                ? (item.quantity ?? 1) > 0
+                                  ? `Buy now ${formatPrice(item.buy_now_price ?? item.starting_price, currency)}`
+                                  : "Sold out"
+                                : `Starts at ${formatPrice(item.starting_price, currency)}`}
                     </Text>
-                    <EstimateText
-                      inrAmount={Number(
-                        finalPrice ?? item.highest_bid ?? item.starting_price,
-                      )}
-                    />
+                    {Number(finalPrice ?? item.highest_bid ?? item.starting_price) > 0 ? (
+                      <EstimateText
+                        inrAmount={Number(
+                          finalPrice ?? item.highest_bid ?? item.starting_price,
+                        )}
+                      />
+                    ) : null}
                     {isSelected ? (
                       <Text style={styles.selectedText}>
                         Selected — tap Start auction below
@@ -270,7 +375,7 @@ export function ItemGallery({
                     </Text>
                   </Pressable>
                 ) : null}
-                {onStartItem && item.status === "draft" ? (
+                {onStartItem && item.status === "draft" && listingTypeOf(item) === "auction" ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Pin and start auction for ${item.title}`}
@@ -286,7 +391,30 @@ export function ItemGallery({
                     <Text style={styles.startButtonText}>📌 Pin &amp; start</Text>
                   </Pressable>
                 ) : null}
-                {joinable ? (
+                {onBuyNow &&
+                listingTypeOf(item) === "buy_now" &&
+                item.status === "draft" &&
+                (item.quantity ?? 1) > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Buy now ${item.title} for ${formatPrice(item.buy_now_price ?? item.starting_price, currency)}`}
+                    accessibilityState={{ disabled: busy || buyNowBusyId === item.item_id }}
+                    disabled={busy || buyNowBusyId === item.item_id}
+                    onPress={() => onBuyNow(item)}
+                    style={({ pressed }) => [
+                      styles.startButton,
+                      (busy || buyNowBusyId === item.item_id) && styles.disabled,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.startButtonText}>
+                      {buyNowBusyId === item.item_id
+                        ? "Buying…"
+                        : `Buy Now · ${formatPrice(item.buy_now_price ?? item.starting_price, currency)}`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {joinable && listingTypeOf(item) === "auction" ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Join auction for ${item.title}`}
@@ -362,6 +490,10 @@ const styles = StyleSheet.create({
   price: { color: colors.text, fontSize: 12, fontWeight: "700" },
   selectedText: { color: colors.warning, fontSize: 11, fontWeight: "700" },
   tapHint: { color: colors.muted, fontSize: 11 },
+  badgeRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  typeBadge: { borderRadius: radii.pill, backgroundColor: colors.yellowSoft, borderWidth: 1, borderColor: colors.yellow, paddingHorizontal: 8, paddingVertical: 2 },
+  typeBadgeText: { color: colors.text, fontSize: 10, fontWeight: "800" },
+  metaText: { color: colors.muted, fontSize: 11 },
   joinButton: {
     minHeight: 46,
     borderRadius: radii.pill,

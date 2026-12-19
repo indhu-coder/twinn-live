@@ -54,7 +54,7 @@ type AuctionSocketState = {
   toastEvent: { message: string; key: number } | null;
   /** Latest real giveaway awarded in this show (backend GIVEAWAY
       event / seller run), or null when none has run yet. */
-  lastGiveaway: { title: string; winnerId: string | null; at: number } | null;
+  lastGiveaway: { title: string; winnerId: string | null; winnerName: string | null; at: number } | null;
   role: "host" | "viewer";
   connected: boolean;
   placeBid: () => boolean;
@@ -127,7 +127,7 @@ export function useAuctionSocket(
     "Viewer";
   const [bidHistory, setBidHistory] = useState<BidHistoryEntry[]>([]);
   const [toastEvent, setToastEvent] = useState<{ message: string; key: number } | null>(null);
-  const [lastGiveaway, setLastGiveaway] = useState<{ title: string; winnerId: string | null; at: number } | null>(null);
+  const [lastGiveaway, setLastGiveaway] = useState<{ title: string; winnerId: string | null; winnerName: string | null; at: number } | null>(null);
   const pinnedItemTitleRef = useRef<string | null>(null);
   const systemChatKeysRef = useRef<Set<string>>(new Set());
   const pushSystemChat = (text: string, dedupeKey?: string) => {
@@ -535,15 +535,33 @@ export function useAuctionSocket(
           typeof message.title === "string" && message.title
             ? message.title
             : "Show giveaway";
+        const giveawayWinnerName =
+          typeof message.winner_name === "string" && message.winner_name
+            ? message.winner_name
+            : null;
         setLastGiveaway({
           title,
           winnerId:
             typeof message.winner_id === "string" ? message.winner_id : null,
+          winnerName: giveawayWinnerName,
           at: Date.now(),
         });
         pushSystemChat(
-          `🎁 Giveaway "${title}" awarded to a viewer!`,
+          giveawayWinnerName
+            ? `🎁 Giveaway "${title}" awarded to ${giveawayWinnerName}!`
+            : `🎁 Giveaway "${title}" awarded to a viewer!`,
           `giveaway-${title}-${String(message.winner_id ?? "")}-${String(message.id ?? message.giveaway_id ?? "")}`,
+        );
+        setSettlementEventSeq((seq) => seq + 1);
+      }
+      if (message.type === "BUY_NOW") {
+        const title =
+          typeof message.title === "string" && message.title
+            ? message.title
+            : "a Buy Now listing";
+        pushSystemChat(
+          `🛍️ "${title}" bought${typeof message.quantity_remaining === "number" ? ` — ${message.quantity_remaining} left` : ""}`,
+          `buy-now-${String(message.item_id ?? title)}-${String(message.quantity_remaining ?? "")}-${Date.now()}`,
         );
         setSettlementEventSeq((seq) => seq + 1);
       }

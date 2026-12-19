@@ -161,7 +161,12 @@ type GiveawayProps = {
   isHost: boolean;
   showLive: boolean;
   busy: boolean;
-  lastGiveaway: { title: string; winnerId: string | null } | null;
+  lastGiveaway: { title: string; winnerId: string | null; winnerName?: string | null } | null;
+  /** Next prepared giveaway listing's prize title, when one exists. */
+  prizeTitle?: string | null;
+  prizeFollowersOnly?: boolean;
+  /** Winner label for the latest awarded giveaway, when known. */
+  winnerName?: string | null;
   message: string;
   /** Real presence pool a winner is picked from; null = unknown. */
   entriesCount?: number | null;
@@ -176,10 +181,14 @@ export function GiveawayPill({
   showLive,
   busy,
   lastGiveaway,
+  prizeTitle,
+  prizeFollowersOnly = false,
+  winnerName,
   message,
   entriesCount,
   onRunGiveaway,
 }: GiveawayProps) {
+  const shownWinner = winnerName ?? lastGiveaway?.winnerName ?? null;
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -190,8 +199,17 @@ export function GiveawayPill({
         style={({ pressed }) => [styles.giveawayPill, pressed && styles.pressed]}
       >
         <Text numberOfLines={1} style={styles.giveawayPillText}>
-          Giveaway{lastGiveaway ? " ✓" : ""}
+          Giveaway{lastGiveaway && !prizeTitle ? " ✓" : ""}
         </Text>
+        {prizeTitle ? (
+          <Text numberOfLines={1} style={styles.giveawaySub}>
+            🎁 {prizeTitle}
+          </Text>
+        ) : shownWinner ? (
+          <Text numberOfLines={1} style={styles.giveawaySub}>
+            Won by {shownWinner}
+          </Text>
+        ) : null}
         <View style={styles.giveawayEntriesRow}>
           <Text style={styles.giveawayGift}>🎁</Text>
           <View>
@@ -212,12 +230,22 @@ export function GiveawayPill({
           />
           <View style={styles.sheet}>
             <Text style={styles.sheetTitle}>🎁 Giveaway</Text>
+            {prizeTitle ? (
+              <Text style={styles.sheetText}>
+                Prize: “{prizeTitle}”
+                {prizeFollowersOnly ? " · followers only" : ""}.{" "}
+                {isHost
+                  ? "Run it and a viewer watching live is picked at random."
+                  : "Stay in the room — the seller can award it while the show is live."}
+              </Text>
+            ) : null}
             {lastGiveaway ? (
               <Text style={styles.sheetText}>
-                Latest: “{lastGiveaway.title}” was awarded to a viewer in
-                this show. Watch the chat for the next one.
+                Latest: “{lastGiveaway.title}” was awarded
+                {shownWinner ? ` to ${shownWinner}` : " to a viewer in this show"}.
+                {prizeTitle ? "" : " Watch the chat for the next one."}
               </Text>
-            ) : (
+            ) : prizeTitle ? null : (
               <Text style={styles.sheetText}>
                 No giveaway has run in this show yet.
                 {isHost
@@ -249,7 +277,9 @@ export function GiveawayPill({
                   {busy
                     ? "Picking a viewer…"
                     : showLive
-                      ? "Run giveaway now"
+                      ? prizeTitle
+                        ? `Run giveaway: ${prizeTitle}`
+                        : "Run giveaway now"
                       : "Start the show to run a giveaway"}
                 </Text>
               </Pressable>

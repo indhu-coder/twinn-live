@@ -16,7 +16,7 @@ import { colors, radii, spacing } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Toast } from "../components/Toast";
-import { ItemGallery } from "../components/ItemGallery";
+import { ItemGallery, formatPrice, listingTypeOf } from "../components/ItemGallery";
 import type { ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
 import { LiveCamera } from "../components/LiveCamera.web";
@@ -77,6 +77,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const [localToast, setLocalToast] = useState<{ message: string; key: number } | null>(null);
   const [boosted, setBoosted] = useState(false);
   const [giveawayBusy, setGiveawayBusy] = useState(false);
+  const [buyNowBusyId, setBuyNowBusyId] = useState<string | null>(null);
   const [giveawayMessage, setGiveawayMessage] = useState("");
   const [sheet, setSheet] = useState<LiveSheetKind>(null);
   const [boostCount, setBoostCount] = useState(0);
@@ -174,18 +175,45 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     }
   };
 
-  // Real backend giveaway: POST /api/shows/{id}/giveaway picks an
-  // active viewer, awards a free order item, publishes GIVEAWAY.
-  const runGiveaway = async () => {
+  const nextGiveawayListing = showItems.find(
+    (item) =>
+      listingTypeOf(item) === "giveaway" &&
+      item.status === "draft" &&
+      (item.quantity ?? 1) > 0,
+  );
+  const lastAwardedGiveaway = [...showItems]
+    .reverse()
+    .find((item) => listingTypeOf(item) === "giveaway" && item.winner_name);
+
+  // Real backend giveaway: run the prepared giveaway listing when one
+  // exists (POST .../items/{id}/giveaway/run); otherwise the legacy
+  // ad-hoc giveaway. Either picks an active viewer and publishes
+  // GIVEAWAY.
+  const runGiveaway = async (listing?: ShowItem) => {
     if (!isHost || giveawayBusy || !resolvedShowId) return;
+    const target = listing ?? nextGiveawayListing;
     setGiveawayBusy(true);
     setGiveawayMessage("");
     try {
-      await apiRequest(`/api/shows/${resolvedShowId}/giveaway`, authToken, {
-        method: "POST",
-        body: JSON.stringify({ title: "Show giveaway", weight: "0" }),
-      });
-      setGiveawayMessage("Giveaway awarded to a viewer 🎁");
+      const result = target
+        ? await apiRequest<{ winner_name?: string | null; title: string }>(
+            `/api/shows/${resolvedShowId}/items/${target.item_id}/giveaway/run`,
+            authToken,
+            { method: "POST", body: JSON.stringify({}) },
+          )
+        : await apiRequest<{ winner_name?: string | null; title: string }>(
+            `/api/shows/${resolvedShowId}/giveaway`,
+            authToken,
+            {
+              method: "POST",
+              body: JSON.stringify({ title: "Show giveaway", weight: "0" }),
+            },
+          );
+      setGiveawayMessage(
+        result.winner_name
+          ? `🎁 "${result.title}" awarded to ${result.winner_name}`
+          : "Giveaway awarded to a viewer 🎁",
+      );
       await refreshShow().catch(() => undefined);
     } catch (reason) {
       setGiveawayMessage(
@@ -195,6 +223,47 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       );
     } finally {
       setGiveawayBusy(false);
+    }
+  };
+
+  // Buyer Buy Now: POST .../items/{id}/buy-now (live show only,
+  // verified payment method required by backend; demo capture is
+  // labelled in the response and surfaced honestly).
+  const buyNow = async (item: ShowItem) => {
+    if (isHost || buyNowBusyId || !resolvedShowId) return;
+    if (!authToken) {
+      setSheet("paymentPrompt");
+      return;
+    }
+    setBuyNowBusyId(item.item_id);
+    try {
+      const result = await apiRequest<{
+        total_amount: string;
+        currency: string;
+        quantity_remaining: number;
+        payment?: { demo?: boolean | null; note?: string | null };
+      }>(`/api/shows/${resolvedShowId}/items/${item.item_id}/buy-now`, authToken, {
+        method: "POST",
+        body: JSON.stringify({
+          quantity: 1,
+          idempotency_key: `${item.item_id}-${Date.now()}`,
+        }),
+      });
+      showToast(
+        `Bought ${item.title} for ${formatPrice(result.total_amount, result.currency)}` +
+          (result.payment?.demo ? " (demo payment — no real money moved)" : "") +
+          (result.quantity_remaining > 0
+            ? ` · ${result.quantity_remaining} left`
+            : " · sold out"),
+      );
+      await refreshShow().catch(() => undefined);
+    } catch (reason) {
+      showToast(
+        reason instanceof Error ? reason.message : "Buy Now failed. Try again.",
+      );
+      await refreshShow().catch(() => undefined);
+    } finally {
+      setBuyNowBusyId(null);
     }
   };
 
@@ -367,6 +436,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                 onStartItem={isHost && !showEnded ? startItemInRoom : undefined}
                 startDisabled={Boolean(auction.pinnedItemId) && !auction.isEnded}
                 busy={hostBusy}
+                onBuyNow={!isHost && showLive ? (item) => void buyNow(item) : undefined}
+                buyNowBusyId={buyNowBusyId}
               />
             </View>
           )}
@@ -488,6 +559,9 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
               showLive={showLive}
               busy={giveawayBusy}
               lastGiveaway={auction.lastGiveaway}
+              prizeTitle={nextGiveawayListing?.title ?? null}
+              prizeFollowersOnly={Boolean(nextGiveawayListing?.giveaway_followers_only)}
+              winnerName={lastAwardedGiveaway?.winner_name ?? null}
               message={giveawayMessage}
               entriesCount={giveawayEntries}
             onRunGiveaway={() => void runGiveaway()}
@@ -639,6 +713,10 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             showToast(`Pre-bid noted for ${item.title} (prototype)`);
           },
           onStartItem: isHost && !showEnded ? (item) => void startItemInRoom(item) : undefined,
+          onBuyNow: !isHost && showLive ? (item) => void buyNow(item) : undefined,
+          buyNowBusyId,
+          onRunGiveaway: isHost && showLive ? (item) => void runGiveaway(item) : undefined,
+          giveawayBusy,
         }}
         customBid={{
           nextMinimumCents: auction.nextMinimumBidCents,

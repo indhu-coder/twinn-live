@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 
 import { colors, radii, spacing } from "../theme";
 import { ItemImage } from "./ItemImage";
-import { formatPrice, itemStatusLabel } from "./ItemGallery";
+import { conditionLabel, formatPrice, itemStatusLabel, listingTypeLabel, listingTypeOf, shippingLabel } from "./ItemGallery";
 import type { ShowItem } from "./ItemGallery";
 import { CurrencySelector, EstimateText, useCurrency } from "../currency";
 import {
@@ -391,7 +391,7 @@ export function CustomBidSheet({
   );
 }
 
-type ShopFilter = "all" | "auction" | "giveaway" | "sold";
+type ShopFilter = "all" | "auction" | "buy_now" | "giveaway" | "sold";
 type ShopSort = "queue" | "priceAsc" | "priceDesc";
 
 export function ShopSheet({
@@ -408,6 +408,10 @@ export function ShopSheet({
   miniPreviewLive,
   onPreBid,
   onStartItem,
+  onBuyNow,
+  buyNowBusyId,
+  onRunGiveaway,
+  giveawayBusy = false,
   onClose,
 }: {
   items: ShowItem[];
@@ -423,6 +427,12 @@ export function ShopSheet({
   miniPreviewLive: boolean;
   onPreBid: (item: ShowItem) => void;
   onStartItem?: (item: ShowItem) => void;
+  /** Buyer Buy Now purchase; absent for the host. */
+  onBuyNow?: (item: ShowItem) => void;
+  buyNowBusyId?: string | null;
+  /** Host: run a prepared giveaway listing from the shop. */
+  onRunGiveaway?: (item: ShowItem) => void;
+  giveawayBusy?: boolean;
   onClose: () => void;
 }) {
   const [search, setSearch] = useState("");
@@ -432,18 +442,12 @@ export function ShopSheet({
 
   const visible = useMemo(() => {
     let result = items;
-    if (filter === "auction")
-      result = result.filter(
-        (item) => item.status === "draft" || item.status === "active",
-      );
-    else if (filter === "sold")
+    if (filter === "sold")
       result = result.filter(
         (item) => item.status === "sold" || item.status === "unsold",
       );
-    else if (filter === "giveaway")
-      result = result.filter((item) =>
-        item.title.toLowerCase().includes("giveaway"),
-      );
+    else if (filter !== "all")
+      result = result.filter((item) => listingTypeOf(item) === filter);
     const query = search.trim().toLowerCase();
     if (query)
       result = result.filter((item) =>
@@ -464,6 +468,7 @@ export function ShopSheet({
     { key: "all", label: "Filter" },
     { key: "sort", label: "Sort" },
     { key: "auction", label: "Auction" },
+    { key: "buy_now", label: "Buy Now" },
     { key: "giveaway", label: "Giveaway" },
     { key: "sold", label: "Sold" },
   ];
@@ -548,17 +553,25 @@ export function ShopSheet({
       {visible.length === 0 ? (
         <Text style={styles.intro}>
           {filter === "giveaway"
-            ? "No giveaway items in this shop yet — watch the room for the next one."
-            : "Nothing matches. Try another search or filter."}
+            ? "No giveaway listings in this shop yet — watch the room for the next one."
+            : filter === "buy_now"
+              ? "No Buy Now listings in this shop yet."
+              : "Nothing matches. Try another search or filter."}
         </Text>
       ) : (
         visible.map((item) => {
           const isActive = item.item_id === activeItemId;
+          const type = listingTypeOf(item);
           const price =
-            item.final_price ?? item.sold_price ?? item.highest_bid ?? item.starting_price;
-          const condition = item.description
-            ? item.description.split(/[.—]/)[0].trim()
-            : itemStatusLabel(item.status);
+            item.final_price ?? item.sold_price ?? item.highest_bid ??
+            (type === "buy_now" ? item.buy_now_price ?? item.starting_price : item.starting_price);
+          const condition =
+            conditionLabel(item.condition) ??
+            (item.description
+              ? item.description.split(/[.—]/)[0].trim()
+              : itemStatusLabel(item.status));
+          const ship = shippingLabel(item, currency);
+          const qty = item.quantity ?? 1;
           return (
             <View
               key={item.item_id}
@@ -576,16 +589,64 @@ export function ShopSheet({
                   {item.title}
                 </Text>
                 <Text numberOfLines={1} style={styles.rowSub}>
-                  Qty 1 · {condition}
+                  {listingTypeLabel(type)} · Qty {qty} · {condition}
+                  {item.category ? ` · ${item.category}` : ""}
+                  {type === "giveaway" && item.giveaway_followers_only
+                    ? " · Followers only"
+                    : ""}
                 </Text>
                 <Text style={styles.productMeta}>
-                  {formatPrice(price, currency)}
-                  {item.highest_bid ? " · bids in" : " · no bids yet"}
+                  {type === "giveaway"
+                    ? item.status === "sold"
+                      ? `🎁 Awarded${item.winner_name ? ` to ${item.winner_name}` : ""}`
+                      : "🎁 Free giveaway prize"
+                    : type === "buy_now"
+                      ? qty > 0 && item.status === "draft"
+                        ? formatPrice(price, currency)
+                        : `Sold out · ${formatPrice(price, currency)}`
+                      : `${formatPrice(price, currency)}${item.highest_bid ? " · bids in" : " · no bids yet"}`}
                   {isActive ? " · LIVE" : ` · ${itemStatusLabel(item.status)}`}
                 </Text>
-                <EstimateText inrAmount={Number(price)} style={styles.estimateDark} />
+                {ship ? <Text style={styles.rowSub}>{ship}</Text> : null}
+                {Number(price) > 0 ? (
+                  <EstimateText inrAmount={Number(price)} style={styles.estimateDark} />
+                ) : null}
               </View>
-              {isHost && item.status === "draft" && onStartItem ? (
+              {isHost && type === "giveaway" && item.status === "draft" && qty > 0 && onRunGiveaway ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Run giveaway for ${item.title}`}
+                  accessibilityState={{ disabled: giveawayBusy }}
+                  disabled={giveawayBusy}
+                  onPress={() => onRunGiveaway(item)}
+                  style={({ pressed }) => [
+                    styles.preBid,
+                    giveawayBusy && styles.preBidDone,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.preBidText}>
+                    {giveawayBusy ? "Picking…" : "Run giveaway"}
+                  </Text>
+                </Pressable>
+              ) : !isHost && type === "buy_now" && item.status === "draft" && qty > 0 && onBuyNow ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Buy now ${item.title} for ${formatPrice(price, currency)}`}
+                  accessibilityState={{ disabled: buyNowBusyId === item.item_id }}
+                  disabled={buyNowBusyId === item.item_id}
+                  onPress={() => onBuyNow(item)}
+                  style={({ pressed }) => [
+                    styles.preBid,
+                    buyNowBusyId === item.item_id && styles.preBidDone,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.preBidText}>
+                    {buyNowBusyId === item.item_id ? "Buying…" : "Buy Now"}
+                  </Text>
+                </Pressable>
+              ) : isHost && type === "auction" && item.status === "draft" && onStartItem ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Pin and start ${item.title}`}
@@ -600,7 +661,7 @@ export function ShopSheet({
                 >
                   <Text style={styles.preBidText}>Pin & start</Text>
                 </Pressable>
-              ) : item.status === "draft" ? (
+              ) : type === "auction" && item.status === "draft" ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Pre-bid on ${item.title}`}
@@ -669,6 +730,10 @@ export function LiveRoomSheets(props: {
     miniPreviewLive: boolean;
     onPreBid: (item: ShowItem) => void;
     onStartItem?: (item: ShowItem) => void;
+    onBuyNow?: (item: ShowItem) => void;
+    buyNowBusyId?: string | null;
+    onRunGiveaway?: (item: ShowItem) => void;
+    giveawayBusy?: boolean;
   };
   customBid: {
     nextMinimumCents: number;
