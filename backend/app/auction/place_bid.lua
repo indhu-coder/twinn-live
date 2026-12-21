@@ -17,7 +17,8 @@ if seller_id and seller_id == bidder_id then
     return {4, "seller_cannot_bid"}
 end
 
-if redis.call("GET", KEYS[3]) ~= "1" then
+-- ARGV[4]="0" in PAYMENTS_DEMO_MODE: no payment verification at all.
+if ARGV[4] ~= "0" and redis.call("GET", KEYS[3]) ~= "1" then
     return {6, "verified_payment_method_required"}
 end
 

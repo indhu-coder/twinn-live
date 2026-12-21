@@ -199,7 +199,7 @@ function draftToPayload(draft: ListingDraft, label: string) {
   return {
     title: draft.title.trim(),
     description: draft.description.trim() || null,
-    image_url: (draft.image_urls[0] ?? imageUrl) || null,
+    image_url: (draft.image_url || draft.image_urls[0] || imageUrl) || null,
     image_urls: draft.image_urls.length ? draft.image_urls : imageUrl ? [imageUrl] : [],
     starting_price:
       draft.listing_type === "giveaway" ? "0" : String(price),
@@ -250,7 +250,6 @@ export function SellerStudioScreen({ showId }: Props) {
   const announcedResultRef = useRef("");
   const [showItems, setShowItems] = useState<ShowItem[]>([]);
   const [showCurrency, setShowCurrency] = useState("INR");
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [listingFilter, setListingFilter] = useState<ListingFilter>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<ListingDraft>(emptyDraft());
@@ -382,17 +381,6 @@ export function SellerStudioScreen({ showId }: Props) {
     setManagedDescription(show.description ?? "");
     setManagedStartsAt(show.starts_at ?? null);
     setViewerCount(show.giveaway_entries ?? show.viewer_count ?? null);
-    setSelectedItemId((current) =>
-      current &&
-      fetched.some(
-        (item) =>
-          item.item_id === current &&
-          item.status === "draft" &&
-          listingTypeOf(item) === "auction",
-      )
-        ? current
-        : null,
-    );
     const live = trulyLiveItem(fetched);
     setActiveItem(live ? live.title : "");
     setActiveItemId(live ? live.item_id : null);
@@ -438,7 +426,6 @@ export function SellerStudioScreen({ showId }: Props) {
   useEffect(() => {
     if (!managedShowId) {
       setShowItems([]);
-      setSelectedItemId(null);
       return;
     }
     void refreshShowItems(managedShowId).catch(() => undefined);
@@ -529,7 +516,7 @@ export function SellerStudioScreen({ showId }: Props) {
       await refreshShowItems(result.show_id).catch(() => undefined);
       setTab("live");
       setMessage(
-        `Created "${result.title}"${startsAt ? ` scheduled for ${new Date(startsAt).toLocaleString()}` : ""}. Pin an auction in Go Live, or add/edit listings first.`,
+        `Created "${result.title}"${startsAt ? ` scheduled for ${new Date(startsAt).toLocaleString()}` : ""}. Add/edit listings, order the queue, then tap Go Live.`,
       );
     });
 
@@ -567,20 +554,21 @@ export function SellerStudioScreen({ showId }: Props) {
         setMessage(`Now live: ${liveItem.title}. Buyers can join and bid now.`);
       } else if (!hasTerminal) {
         setMessage(
-          `Using seeded demo show "${show.title ?? "Friday Collectibles Drop"}". Select an auction below, get the Buyer ready, then Pin & start.`,
+          `Using seeded demo show "${show.title ?? "Friday Collectibles Drop"}". Get the Buyer ready, then tap Go Live — the first queued product goes live.`,
         );
       }
     });
 
-  const startItem = (itemId?: string) =>
+  // Go Live is the ONLY trigger: tapping it starts the first queued
+  // auction (queue order from Listings ↑/↓) so buyers immediately see
+  // a live product. No pin/select step. Between items the same tap
+  // starts the next queued auction.
+  const goLive = () =>
     submit(async () => {
       const result = await apiRequest<{ title: string; item_id: string }>(
         `/api/shows/${managedShowId}/start-next`,
         authToken,
-        {
-          method: "POST",
-          body: JSON.stringify(itemId ? { item_id: itemId } : {}),
-        },
+        { method: "POST", body: JSON.stringify({}) },
       );
       setActiveItem(result.title);
       setActiveItemId(result.item_id);
@@ -589,18 +577,10 @@ export function SellerStudioScreen({ showId }: Props) {
         item_id: result.item_id,
         title: result.title,
       };
-      setSelectedItemId(null);
       await refreshShowItems(managedShowId).catch(() => undefined);
       setMessage(`Now live: ${result.title}. Buyers can join and bid now.`);
+      router.push({ pathname: "/live/[showId]", params: { showId: managedShowId } });
     });
-
-  const startSelected = () => {
-    if (!selectedItemId) {
-      setError("Select a draft auction first, then tap Start auction.");
-      return;
-    }
-    void startItem(selectedItemId);
-  };
 
   const addListing = () =>
     submit(async () => {
@@ -841,7 +821,6 @@ export function SellerStudioScreen({ showId }: Props) {
       announcedResultRef.current = "";
       setActiveItem("");
       setActiveItemId(null);
-      setSelectedItemId(null);
       setEditingId(null);
       setShowStatus("scheduled");
       setManagedShowId(result.show_id);
@@ -849,8 +828,8 @@ export function SellerStudioScreen({ showId }: Props) {
       setTab("live");
       setMessage(
         result.redis_cleared
-          ? `Demo refreshed — ${result.items_reset} items ready. Select item 1 and Pin & start.`
-          : `Demo refreshed in the database — ${result.items_reset} items ready, but Redis could not be cleared. Restart Redis, then reset again before pinning.`,
+          ? `Demo refreshed — ${result.items_reset} items ready. Tap Go Live and the first queued product goes live.`
+          : `Demo refreshed in the database — ${result.items_reset} items ready, but Redis could not be cleared. Restart Redis, then reset again before going live.`,
       );
     });
   };
@@ -862,7 +841,6 @@ export function SellerStudioScreen({ showId }: Props) {
     setActiveItemId(null);
     setShowStatus("");
     setShowItems([]);
-    setSelectedItemId(null);
     setEditingId(null);
     setAdding(false);
     setResetConfirm(false);
@@ -894,7 +872,6 @@ export function SellerStudioScreen({ showId }: Props) {
   const showEnded = showStatus === "ended";
   const pendingItems = settlementPendingItems(showItems);
   const pendingItem = pendingItems[0];
-  const auctionBlocking = itemIsLive;
   const pendingSummary = pendingItems
     .map(
       (item) =>
@@ -908,10 +885,10 @@ export function SellerStudioScreen({ showId }: Props) {
       : itemIsLive
         ? `● LIVE now: ${activeItem}${pendingSummary ? ` · Previous settlement in background: ${pendingSummary}.` : ""}`
         : showLive
-          ? `Show is live between items — Buy Now and giveaways can run; pin the next auction when ready.${pendingSummary ? ` ${pendingSummary}.` : ""}`
+          ? `Show is live between items — Buy Now and giveaways can run; tap Next item when ready.${pendingSummary ? ` ${pendingSummary}.` : ""}`
           : pendingSummary
-            ? `Not live — ${pendingSummary}. Pin the next draft auction to start.`
-            : "Not live yet — pin a draft auction to go live (Buy Now / giveaway need a live show).";
+            ? `Not live — ${pendingSummary}. Tap Go Live to start the first queued product.`
+            : "Not live yet — tap Go Live and the first queued product goes live for buyers.";
 
   const visibleListings = showItems.filter((item) => {
     if (listingFilter === "all") return true;
@@ -983,21 +960,6 @@ export function SellerStudioScreen({ showId }: Props) {
               .join(" · ")}
           </Text>
           <View style={styles.actionRow}>
-            {type === "auction" && isDraft ? (
-              <>
-                <SmallButton
-                  title={selectedItemId === item.item_id ? "Selected ✓" : "Select"}
-                  disabled={busy}
-                  onPress={() => setSelectedItemId(item.item_id)}
-                />
-                <SmallButton
-                  title="Pin & start"
-                  accent
-                  disabled={busy || showEnded || auctionBlocking}
-                  onPress={() => void startItem(item.item_id)}
-                />
-              </>
-            ) : null}
             {type === "giveaway" && isDraft && (item.quantity ?? 1) > 0 ? (
               <SmallButton
                 title={showLive ? "Run giveaway" : "Run (go live first)"}
@@ -1147,7 +1109,7 @@ export function SellerStudioScreen({ showId }: Props) {
               <Text style={styles.meta}>
                 {managedStartsAt
                   ? `Scheduled: ${new Date(managedStartsAt).toLocaleString()}`
-                  : "Schedule: starts when you pin the first auction (the show payload does not return a saved starts_at, and there is no edit-show endpoint yet — set the schedule at creation)."}
+                  : "Schedule: starts when you tap Go Live (the show payload does not return a saved starts_at, and there is no edit-show endpoint yet — set the schedule at creation)."}
               </Text>
               <Text style={styles.meta}>
                 {showItems.length} listings · {draftAuctions.length} draft
@@ -1635,7 +1597,7 @@ export function SellerStudioScreen({ showId }: Props) {
               <Text style={styles.sectionTitle}>Go Live</Text>
               <Text style={styles.meta}>
                 Create a show in Show setup + Listings, or use the demo
-                show, then pin an auction here to go live.
+                show, then tap Go Live — the first queued product goes live.
               </Text>
               <ActionButton
                 title="Use seeded demo show"
@@ -1663,45 +1625,18 @@ export function SellerStudioScreen({ showId }: Props) {
                 </Text>
               </View>
               {draftAuctions.length > 0 ? (
-                <>
-                  <Text style={styles.fieldLabel}>Draft auctions — tap to select</Text>
-                  {draftAuctions.map((item) => (
-                    <Pressable
-                      key={item.item_id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Select ${item.title} to start its auction`}
-                      accessibilityState={{ selected: selectedItemId === item.item_id }}
-                      disabled={busy}
-                      onPress={() => setSelectedItemId(item.item_id)}
-                      style={({ pressed }) => [
-                        styles.selectRow,
-                        selectedItemId === item.item_id && styles.selectRowSelected,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <View style={styles.listingThumb}>
-                        <ItemImage imageUrl={item.image_url} title={item.title} height={44} />
-                      </View>
-                      <View style={styles.listingInfo}>
-                        <Text numberOfLines={1} style={styles.listingTitle}>
-                          {item.title}
-                        </Text>
-                        <Text style={styles.meta}>
-                          Starts {formatPrice(item.starting_price, showCurrency)}
-                          {shippingLabel(item, showCurrency)
-                            ? ` · ${shippingLabel(item, showCurrency)}`
-                            : ""}
-                        </Text>
-                      </View>
-                      <Text style={styles.meta}>
-                        {selectedItemId === item.item_id ? "Selected ✓" : "Select"}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </>
+                <Text style={styles.meta}>
+                  Queue order decides what sells first (reorder in Listings
+                  with ↑/↓). {itemIsLive ? "Next up" : "First up"}:{" "}
+                  {draftAuctions[0].title} · Starts{" "}
+                  {formatPrice(draftAuctions[0].starting_price, showCurrency)}
+                  {draftAuctions.length > 1
+                    ? ` · then ${draftAuctions.slice(1, 4).map((i) => i.title).join(", ")}${draftAuctions.length > 4 ? "…" : ""}`
+                    : ""}
+                </Text>
               ) : (
                 <Text style={styles.meta}>
-                  No draft auctions left. Buy Now / giveaway listings run
+                  No queued auctions left. Buy Now / giveaway listings run
                   from the live room Shop sheet and Giveaway tab.
                 </Text>
               )}
@@ -1710,26 +1645,14 @@ export function SellerStudioScreen({ showId }: Props) {
                   showEnded
                     ? "Show ended"
                     : itemIsLive
-                      ? "Auction live — wait for it to end"
-                      : selectedItemId
-                        ? "Pin & start selected auction"
-                        : "Select an auction above to start"
+                      ? "● Auction live"
+                      : showLive
+                        ? "▶ Next item"
+                        : "● Go Live"
                 }
                 accent
-                disabled={busy || showEnded || auctionBlocking || !selectedItemId}
-                onPress={startSelected}
-              />
-              <ActionButton
-                title={
-                  auctionBlocking
-                    ? "Pin next item (after current auction ends)"
-                    : draftAuctions.length
-                      ? "Pin and start next auction"
-                      : "No draft auctions left"
-                }
-                secondary
-                disabled={busy || showEnded || auctionBlocking || !draftAuctions.length}
-                onPress={() => void startItem()}
+                disabled={busy || showEnded || itemIsLive || !draftAuctions.length}
+                onPress={() => void goLive()}
               />
               <ActionButton
                 title={itemIsLive || showLive ? "Open live stream" : "Open live room (camera setup)"}
@@ -1861,8 +1784,9 @@ function ListingEditor({
       <ListingPhotoCapture
         accessToken={accessToken}
         imageUrls={draft.image_urls}
+        coverUrl={draft.image_url}
         title={draft.listing_type === "giveaway" ? "Prize photos" : "Product photos"}
-        onChange={(image_urls) => set({ image_urls, image_url: image_urls[0] ?? "" })}
+        onChange={(image_urls, cover) => set({ image_urls, image_url: cover })}
       />
       <TextInput
         value={draft.image_url.startsWith("/uploads/") ? "" : draft.image_url}

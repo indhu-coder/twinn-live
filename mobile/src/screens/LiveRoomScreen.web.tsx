@@ -156,20 +156,23 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   // hide bid/host controls so a host never briefly sees a bid button.
   const roleKnown = Boolean(resolvedShowId && (sellerId || user?.role !== "seller"));
 
-  const startItemInRoom = async (item: ShowItem) => {
-    if (!isHost || hostBusy) return;
+  // Go Live tap is the only trigger (never on open/select): starts
+  // the first queued auction; between items, starts the next queued.
+  const goLiveNext = async () => {
+    if (!isHost || hostBusy || !resolvedShowId) return;
     setHostBusy(true);
     setHostMessage("");
     try {
-      await apiRequest(`/api/shows/${resolvedShowId}/start-next`, authToken, {
-        method: "POST",
-        body: JSON.stringify({ item_id: item.item_id }),
-      });
-      setHostMessage(`Pinned ${item.title} — 60-second auction started.`);
+      const result = await apiRequest<{ title: string }>(
+        `/api/shows/${resolvedShowId}/start-next`,
+        authToken,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setHostMessage(`● Live: ${result.title} — buyers can bid now.`);
       await refreshShow().catch(() => undefined);
     } catch (reason) {
       setHostMessage(
-        reason instanceof Error ? reason.message : "Unable to start that item.",
+        reason instanceof Error ? reason.message : "Unable to go live.",
       );
     } finally {
       setHostBusy(false);
@@ -351,6 +354,11 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const pinnedShowItem = showItems.find(
     (item) => item.item_id === auction.pinnedItemId,
   );
+  // Between items / upcoming: feed page still clearly displays the
+  // next queued product (image/title/price), never a blank poster.
+  const nextQueuedItem = showItems.find(
+    (item) => item.status === "draft" && listingTypeOf(item) === "auction",
+  );
   const liveNow = !showEnded && !auction.isEnded && Boolean(auction.pinnedItemId);
   // Camera setup panel: seller only, before go-live only. Once the
   // show is live (incl. between items / sold) it never returns.
@@ -372,8 +380,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             <View style={styles.hintBanner}>
               <Text style={styles.hintText}>
                 {auction.pinnedItemId && !auction.isEnded
-                  ? "Item pinned — buyers can see it now. Pin the next lot when this auction ends."
-                  : "Pin a lot from the queue below to showcase it, then its 60-second auction starts."}
+                  ? "● Live — buyers can bid now. Tap Next item when this auction ends."
+                  : "Tap Go Live — the first queued product goes live for buyers. No pinning needed."}
               </Text>
             </View>
           ) : null}
@@ -388,7 +396,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             <Text style={styles.hostMessage}>
               {auction.pinnedItemId === focusItemId && !auction.isEnded
                 ? `You selected ${showItems.find((item) => item.item_id === focusItemId)?.title} — it is live, bid below.`
-                : `You selected ${showItems.find((item) => item.item_id === focusItemId)?.title} — highlighted in the queue below. Waiting for the seller to pin it.`}
+                : `You selected ${showItems.find((item) => item.item_id === focusItemId)?.title} — in the queue below. It goes live in queue order.`}
             </Text>
           ) : null}
           <View style={styles.roomTabs}>
@@ -460,8 +468,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                     : () =>
                         scrollRef.current?.scrollTo({ y: 0, animated: true })
                 }
-                onStartItem={isHost && !showEnded ? startItemInRoom : undefined}
-                startDisabled={Boolean(auction.pinnedItemId) && !auction.isEnded}
                 busy={hostBusy}
                 onBuyNow={!isHost && showLive ? (item) => void buyNow(item) : undefined}
                 buyNowBusyId={buyNowBusyId}
@@ -516,7 +522,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
               height={stageHeight}
               fallback={
                 <ItemImage
-                  imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
+                  imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url ?? nextQueuedItem?.image_url}
                   title={auction.pinnedItem ?? showTitle ?? "Live show"}
                   height={stageHeight}
                   square
@@ -525,7 +531,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             />
           ) : (
             <ItemImage
-              imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
+              imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url ?? nextQueuedItem?.image_url}
               title={auction.pinnedItem ?? showTitle ?? "Live show"}
               height={stageHeight}
               square
@@ -563,7 +569,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             <Text style={[styles.stageMessage, showError ? styles.stageError : null]}>
               {showError ||
                 (showTitle
-                  ? "Waiting for the seller to start an item."
+                  ? "Waiting for the seller to go live."
                   : "Loading show...")}
             </Text>
             ) : null}
@@ -644,11 +650,13 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
               />
             ) : null}
           <PinnedProductOverlay
-            title={auction.pinnedItem ?? "Waiting for pinned item"}
-            imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
-            priceLabel={formatMoney(
-              auction.isEnded ? frozenCents : auction.currentBidCents,
-            )}
+            title={auction.pinnedItem ?? nextQueuedItem?.title ?? "Up next"}
+            imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url ?? nextQueuedItem?.image_url}
+            priceLabel={
+              !auction.pinnedItemId && nextQueuedItem
+                ? formatPrice(nextQueuedItem.starting_price, showCurrency)
+                : formatMoney(auction.isEnded ? frozenCents : auction.currentBidCents)
+            }
             estimateLabel={estimate((auction.isEnded ? frozenCents : auction.currentBidCents) / 100)}
           timerLabel={auction.isEnded ? endedLabel : auction.countdown}
             statusLabel={
@@ -657,7 +665,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                   ? "SOLD ITEM"
                   : "ENDED ITEM"
                 : auction.pinnedItemId
-                  ? "PINNED ITEM"
+                  ? "LIVE ITEM"
                   : "UP NEXT"
             }
             conditionLabel={
@@ -670,6 +678,20 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
             {auction.bidError ? (
               <Text accessibilityRole="alert" style={styles.bidBarError}>{auction.bidError}</Text>
+            ) : null}
+            {isHost && !showEnded && !liveNow ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={showLive ? "Start next queued item" : "Go live with first queued product"}
+                accessibilityState={{ disabled: hostBusy }}
+                disabled={hostBusy}
+                onPress={() => void goLiveNext()}
+                style={({ pressed }) => [styles.goLiveButton, pressed && styles.pressed, hostBusy && styles.disabled]}
+              >
+                <Text style={styles.goLiveButtonText}>
+                  {hostBusy ? "Starting…" : showLive ? "▶ Next item" : "● Go Live"}
+                </Text>
+              </Pressable>
             ) : null}
             <LiveBidBar
               state={
@@ -718,7 +740,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           setBoostCount((count) => count + 1);
           showToast(
             isHost
-              ? "Pinned item highlighted (prototype boost)"
+              ? "Live item highlighted (prototype boost)"
               : "Boost sent 🚀 (prototype)",
           );
         }}
@@ -742,8 +764,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           activeItemId: showEnded || auction.isEnded ? null : auction.pinnedItemId,
           focusItemId: focusItemId ?? null,
           isHost,
-          startDisabled: Boolean(auction.pinnedItemId) && !auction.isEnded,
-          hostBusy,
           preBidIds,
           miniPreviewTitle: auction.pinnedItem ?? showTitle ?? "Live show",
           miniPreviewImageUrl: auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url,
@@ -752,7 +772,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             setPreBidIds((existing) => new Set(existing).add(item.item_id));
             showToast(`Pre-bid noted for ${item.title} (prototype)`);
           },
-          onStartItem: isHost && !showEnded ? (item) => void startItemInRoom(item) : undefined,
           onBuyNow: !isHost && showLive ? (item) => void buyNow(item) : undefined,
           buyNowBusyId,
           onRunGiveaway: isHost && showLive ? (item) => void runGiveaway(item) : undefined,
@@ -911,6 +930,9 @@ const styles = StyleSheet.create({
   nextBid: { color: colors.heartYellow, fontSize: 12, fontWeight: "700" },
   bidError: { color: "#fca5a5", fontWeight: "700" },
   hintBanner: { backgroundColor: colors.yellow, borderRadius: radii.md, padding: spacing.md },
+  goLiveButton: { alignSelf: "flex-start", backgroundColor: "#e53935", borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10, pointerEvents: "auto" } as never,
+  goLiveButtonText: { color: "#fff", fontSize: 14, fontWeight: "800" },
+  disabled: { opacity: 0.5 },
   hintText: { color: colors.onYellow, fontWeight: "700", lineHeight: 19 },
   hostMessage: { color: colors.liveMuted, fontWeight: "700", lineHeight: 19 },
   roomTabs: {

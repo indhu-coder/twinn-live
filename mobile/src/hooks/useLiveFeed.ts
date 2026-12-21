@@ -72,7 +72,7 @@ export function useLiveFeed(initialShowId: string) {
         setShows(fetched);
         return;
       }
-      const cover = detail.items?.find((item) => item.image_url);
+      const cover = detail.items?.find((item) => item.status === "draft" && item.image_url) ?? detail.items?.find((item) => item.image_url) ?? detail.items?.[0];
       const summary: ShowSummary = {
         show_id: detail.show_id,
         title: detail.title,
@@ -85,6 +85,14 @@ export function useLiveFeed(initialShowId: string) {
         is_live: false,
         cover_image_url: cover?.image_url ?? null,
         cover_item_title: cover?.title ?? null,
+        products: (detail.items ?? []).slice(0, 8).map((item) => ({
+          item_id: item.item_id,
+          title: item.title,
+          image_url: item.image_url ?? null,
+          starting_price: item.starting_price,
+          status: item.status,
+          listing_type: "auction",
+        })),
         starting_price: cover?.starting_price ?? null,
         live_item: null,
       };

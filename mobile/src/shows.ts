@@ -22,6 +22,15 @@ export type ShowSummary = {
   viewer_count?: number | null;
   cover_image_url?: string | null;
   cover_item_title?: string | null;
+  cover_item_status?: string | null;
+  products?: {
+    item_id: string;
+    title: string;
+    image_url?: string | null;
+    starting_price: string;
+    status: string;
+    listing_type?: string | null;
+  }[];
   starting_price?: string | null;
   live_item?: {
     item_id: string;

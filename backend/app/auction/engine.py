@@ -1,4 +1,5 @@
 import json
+import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -268,7 +269,15 @@ class AuctionEngine:
                 self._expiration_key(),
                 self._payment_verified_key(bidder_id),
             ],
-            args=[bidder_id, bid_cents, auction_id],
+            args=[
+                bidder_id,
+                bid_cents,
+                auction_id,
+                # Demo mode: payment verification not required at all.
+                "0"
+                if os.getenv("PAYMENTS_DEMO_MODE", "").strip().lower() == "true"
+                else "1",
+            ],
         )
 
         code = int(response[0])

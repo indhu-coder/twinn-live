@@ -16,8 +16,6 @@ export function LiveFeedChrome({
   total: number;
   onBack: () => void;
 }) {
-  void index;
-  void total;
   return (
     <View style={styles.root} pointerEvents="box-none">
       <Pressable
@@ -28,6 +26,13 @@ export function LiveFeedChrome({
       >
         <Text style={styles.backText}>⌄</Text>
       </Pressable>
+      {total > 1 ? (
+        <View style={styles.indicator} pointerEvents="none">
+          <Text style={styles.indicatorText}>
+            {Math.min(index + 1, total)} / {total} · scroll for next show ↕
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -75,7 +80,7 @@ const styles = StyleSheet.create({
     zIndex: 60,
     flexDirection: "row",
     alignItems: "flex-start",
-    justifyContent: "flex-end",
+    justifyContent: "space-between",
     padding: 12,
   },
   backButton: {

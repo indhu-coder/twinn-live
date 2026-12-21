@@ -121,7 +121,7 @@ function parseProfile(raw: unknown, fallback: ProfileData): ProfileData {
 
 /**
  * Profile (reference-video layout): cover band, back/share, avatar,
- * username, display name, bio, follower counts, Messages / Edit
+ * username, display name, bio, follower counts, Edit
  * profile pills, Shop/Shows/Reviews/Clips tabs. Counts and lists
  * come from GET /api/account/profile; Reviews/Clips are honestly
  * empty until those exist.
@@ -275,14 +275,6 @@ export function ProfileScreen() {
           {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
 
           <View style={styles.actionRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Messages"
-              onPress={() => showToast("Messages aren't available in this prototype yet.")}
-              style={({ pressed }) => [styles.messagesPill, pressed && acctStyles.pressed]}
-            >
-              <Text style={styles.messagesText}>Messages</Text>
-            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Edit profile"

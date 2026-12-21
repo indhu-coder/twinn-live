@@ -333,8 +333,10 @@ class MemoryRedis:
             return [2, "auction_expired"]
         if state.get("seller_id") == bidder_id:
             return [4, "seller_cannot_bid"]
+        # args[3]="0" in demo mode: no payment verification at all.
+        require_payment = not (len(args) > 3 and _s(args[3]) == "0")
         payment = self._purge(payment_key)
-        if not payment or payment[1] != "1":
+        if require_payment and (not payment or payment[1] != "1"):
             return [6, "verified_payment_method_required"]
         try:
             current = int(float(state["current_price_cents"]))

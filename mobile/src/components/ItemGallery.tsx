@@ -109,10 +109,6 @@ type Props = {
   /** Seller selection mode. */
   selectedItemId?: string | null;
   onSelectItem?: (item: ShowItem) => void;
-  /** Seller queue mode: pin & start this draft item immediately. */
-  onStartItem?: (item: ShowItem) => void;
-  /** Disable per-item start (e.g. another auction is live). */
-  startDisabled?: boolean;
   /** Buyer join mode: called when Join auction is tapped. */
   onJoinItem?: (item: ShowItem) => void;
   busy?: boolean;
@@ -175,8 +171,6 @@ export function ItemGallery({
   activeItemId,
   selectedItemId,
   onSelectItem,
-  onStartItem,
-  startDisabled = false,
   onJoinItem,
   busy = false,
   endedItemId,
@@ -356,11 +350,7 @@ export function ItemGallery({
                         )}
                       />
                     ) : null}
-                    {isSelected ? (
-                      <Text style={styles.selectedText}>
-                        Selected — tap Start auction below
-                      </Text>
-                    ) : selectable ? (
+                    {selectable ? (
                       <Text style={styles.tapHint}>Tap to select this item</Text>
                     ) : null}
                   </View>
@@ -376,22 +366,6 @@ export function ItemGallery({
                     <Text style={styles.saveButtonText}>
                       {savedItemIds?.has(item.item_id) ? "♥ Saved" : "♡ Save"}
                     </Text>
-                  </Pressable>
-                ) : null}
-                {onStartItem && item.status === "draft" && listingTypeOf(item) === "auction" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Pin and start auction for ${item.title}`}
-                    accessibilityState={{ disabled: busy || startDisabled }}
-                    disabled={busy || startDisabled}
-                    onPress={() => onStartItem(item)}
-                    style={({ pressed }) => [
-                      styles.startButton,
-                      (busy || startDisabled) && styles.disabled,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.startButtonText}>📌 Pin &amp; start</Text>
                   </Pressable>
                 ) : null}
                 {onBuyNow &&

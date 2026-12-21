@@ -158,3 +158,39 @@ async def test_dispatch_once_memory_expired(monkeypatch):
     assert await free_mode.dispatch_once(redis) == 1
     await asyncio.sleep(0.05)
     assert calls == ["show-d"]
+
+
+@pytest.mark.asyncio
+async def test_demo_mode_bid_without_payment_verification(monkeypatch):
+    """PAYMENTS_DEMO_MODE: no flag/method needed to bid."""
+    monkeypatch.setenv("PAYMENTS_DEMO_MODE", "true")
+    redis = MemoryRedis()
+    engine = AuctionEngine(redis)
+    await engine.configure_auction(
+        auction_id="show-demo", status="LIVE", seller_id="seller",
+        current_price=Decimal("500"), min_increment=Decimal("50"),
+        duration_ms=60_000, pinned_item_id="item-demo", show_id="show-demo",
+    )
+    result = await engine.place_bid(
+        auction_id="show-demo", bidder_id="buyer-no-payment",
+        bid_amount=Decimal("550"),
+    )
+    assert result.accepted
+
+
+@pytest.mark.asyncio
+async def test_real_mode_bid_still_requires_verified_payment(monkeypatch):
+    monkeypatch.delenv("PAYMENTS_DEMO_MODE", raising=False)
+    redis = MemoryRedis()
+    engine = AuctionEngine(redis)
+    await engine.configure_auction(
+        auction_id="show-real", status="LIVE", seller_id="seller",
+        current_price=Decimal("500"), min_increment=Decimal("50"),
+        duration_ms=60_000, pinned_item_id="item-real", show_id="show-real",
+    )
+    result = await engine.place_bid(
+        auction_id="show-real", bidder_id="buyer-no-payment",
+        bid_amount=Decimal("550"),
+    )
+    assert not result.accepted
+    assert result.reason == "verified_payment_method_required"

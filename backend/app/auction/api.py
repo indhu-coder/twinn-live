@@ -159,6 +159,9 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
                 safe_winner_name(bidder.display_name, bidder.email)
                 if bidder is not None else None
             )
+            # Self-heal payment flag (Redis recreate loses it) before Lua gate.
+            from app.payment_verified import ensure_payment_verified
+            await ensure_payment_verified(bidder_id, engine.redis)
             try:
                 result = await engine.place_bid(
                     auction_id=auction_id,

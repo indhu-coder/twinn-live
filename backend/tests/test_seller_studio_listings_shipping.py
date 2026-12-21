@@ -630,22 +630,21 @@ async def test_buy_now_guards(session_factory, monkeypatch):
                 session,
             )
         assert excinfo.value.status_code == 409
-        # No verified payment method: honest refusal, no decrement.
-        with pytest.raises(HTTPException) as excinfo:
-            await buy_now_listing(
-                str(show_id),
-                listing["item_id"],
-                BuyNowRequest(),
-                _request(),
-                {"sub": str(buyer_id)},
-                session,
-            )
-        assert excinfo.value.status_code == 409
-        assert "payment method" in excinfo.value.detail
+        # Demo mode: no payment verification at all — Buy Now succeeds
+        # with no payment method on file.
+        result = await buy_now_listing(
+            str(show_id),
+            listing["item_id"],
+            BuyNowRequest(),
+            _request(),
+            {"sub": str(buyer_id)},
+            session,
+        )
+        assert result["quantity_remaining"] == 0
         item = await session.get(
             AuctionItem, uuid.UUID(listing["item_id"])
         )
-        assert item.quantity == 1
+        assert item.quantity == 0
 
 
 @pytest.mark.asyncio
@@ -940,3 +939,33 @@ def test_migration_0009_upgrades_0008_schema(tmp_path):
     )
     connection.commit()
     connection.close()
+
+
+@pytest.mark.asyncio
+async def test_go_live_without_selection_starts_first_queued_auction(session_factory):
+    """Go Live tap only: no pin/select step, first queued product live."""
+    seller_id, _buyer_id, show_id = await _seed(
+        session_factory, show_status=ShowStatus.SCHEDULED
+    )
+    async with session_factory() as session:
+        first = await create_show_listing(
+            str(show_id),
+            AuctionItemInput(title="First queued", starting_price=Decimal("10.00")),
+            {"sub": str(seller_id)},
+            session,
+        )
+        await create_show_listing(
+            str(show_id),
+            AuctionItemInput(title="Second queued", starting_price=Decimal("20.00")),
+            {"sub": str(seller_id)},
+            session,
+        )
+        result = await start_next_auction_item(
+            str(show_id),
+            StartNextRequest(),
+            _request(),
+            {"sub": str(seller_id)},
+            session,
+        )
+        assert result["item_id"] == first["item_id"]
+        assert result["title"] == "First queued"

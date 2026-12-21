@@ -975,9 +975,26 @@ def _show_summary(
                 )
             ):
                 live_item = active_item
-    cover_item = live_item or next(
-        (item for item in items if item.image_url), None
-    ) or (items[0] if items else None)
+    # Cover product: live item, else next queued draft (between
+    # items/upcoming must show the upcoming product, never a sold
+    # one), else first item.
+    cover_item = (
+        live_item
+        or next(
+            (
+                item
+                for item in items
+                if item.status == AuctionItemStatus.DRAFT and item.image_url
+            ),
+            None,
+        )
+        or next(
+            (item for item in items if item.status == AuctionItemStatus.DRAFT),
+            None,
+        )
+        or next((item for item in items if item.image_url), None)
+        or (items[0] if items else None)
+    )
     seller_name = _seller_label(show)
     return {
         "show_id": str(show.id),
@@ -1015,6 +1032,20 @@ def _show_summary(
         "item_titles": [item.title for item in items],
         "cover_image_url": cover_item.image_url if cover_item else None,
         "cover_item_title": cover_item.title if cover_item else None,
+        "cover_item_status": cover_item.status.value if cover_item else None,
+        # Product preview for vertical feed pages: buyer/seller see
+        # products per show while scrolling, not just the poster.
+        "products": [
+            {
+                "item_id": str(item.id),
+                "title": item.title,
+                "image_url": item.image_url,
+                "starting_price": str(item.starting_price),
+                "status": item.status.value,
+                "listing_type": item.listing_type,
+            }
+            for item in items[:8]
+        ],
         "starting_price": (
             str(cover_item.starting_price) if cover_item else None
         ),
@@ -1551,11 +1582,10 @@ async def buy_now_listing(
 ) -> dict:
     """Buy a Buy It Now listing during a live show.
 
-    Payment goes through the same gateway as auction settlement:
-    a verified payment method in the show currency is required,
-    and the fake demo capture only happens under
-    PAYMENTS_DEMO_MODE with demo placeholder methods (labelled
-    `demo: true` in the response — no real money moves). Buyer-paid
+    Real mode: a verified payment method in the show currency is
+    required. PAYMENTS_DEMO_MODE: no payment verification at all —
+    an internal demo placeholder is used silently and the fake demo
+    capture is labelled `demo: true` (no real money moves). Buyer-paid
     shipping is charged per unit and snapshotted on the order.
     """
     buyer_id = _authenticated_user_id(user)
@@ -1621,6 +1651,10 @@ async def buy_now_listing(
     buyer = await db.get(User, buyer_id)
     if buyer is None or not buyer.is_active:
         raise HTTPException(status_code=403, detail="Active account required")
+    from app.payment_verified import ensure_payment_verified
+    await ensure_payment_verified(
+        buyer_id, getattr(request.app.state, "redis", None)
+    )
     payment_method = await db.scalar(
         select(PaymentMethod)
         .where(
@@ -1633,13 +1667,32 @@ async def buy_now_listing(
         )
     )
     if payment_method is None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Add a verified {show.currency} payment method "
-                "before buying"
-            ),
+        from app.payment_verified import payments_demo_mode
+
+        if not payments_demo_mode():
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Add a verified {show.currency} payment method "
+                    "before buying"
+                ),
+            )
+        # Demo: no verification asked of the buyer; internal
+        # placeholder only so capture/order rows have a method.
+        from datetime import datetime, timezone
+
+        payment_method = PaymentMethod(
+            user_id=buyer_id,
+            provider="razorpay",
+            provider_customer_id=f"cus_demo_{buyer_id.hex}",
+            provider_payment_method_id=f"pay_demo_{buyer_id.hex}",
+            currency=show.currency,
+            verified=True,
+            is_default=True,
+            verified_at=datetime.now(timezone.utc),
         )
+        db.add(payment_method)
+        await db.flush()
     seller = await db.get(SellerProfile, show.seller_id)
     subtotal = (item.starting_price * body.quantity).quantize(
         Decimal("0.01")

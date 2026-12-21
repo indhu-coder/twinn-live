@@ -69,7 +69,7 @@ const BID_ERROR_MESSAGES: Record<string, string> = {
   bid_too_low: "Your bid was too low. The price may have just changed.",
   seller_cannot_bid: "Sellers cannot bid on their own item.",
   verified_payment_method_required:
-    "Add a verified payment method before bidding.",
+    "Payment verification needed to bid — chat and video still work. Add payment in Account → Payments, or re-login in demo mode.",
   invalid_auction_state: "This auction is not ready for bids yet.",
   invalid_bid_amount: "That bid amount was not valid.",
   authentication_required: "Log in to place a bid.",

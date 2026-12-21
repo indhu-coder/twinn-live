@@ -226,7 +226,7 @@ export function HomeFeedScreen({
           />
         }
       >
-        {/* Reference top bar: search pill + message/bell/gift icons */}
+        {/* Top bar: search pill + bell/gift icons (no messages) */}
         <View style={styles.topBar}>
           <ShopOnLogo size={38} />
           <View style={styles.searchPill}>
@@ -253,11 +253,6 @@ export function HomeFeedScreen({
             ) : null}
           </View>
           {[
-            {
-              label: "Messages",
-              icon: "✉",
-              onPress: () => router.push("/profile" as never),
-            },
             {
               label: "Notifications",
               icon: "🔔",
@@ -601,7 +596,7 @@ onPress: () => router.push("/notification-settings" as never),
         ) : null}
 
         {visible.length > 0 ? (
-          <Text style={styles.sectionTitle}>Live shows</Text>
+          <Text style={styles.sectionTitle}>Live shows — tap, then scroll full-page ↕</Text>
         ) : null}
         {visible.length > 0 ? (
           <View style={styles.grid}>

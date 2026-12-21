@@ -400,14 +400,11 @@ export function ShopSheet({
   activeItemId,
   focusItemId,
   isHost,
-  startDisabled,
-  hostBusy,
   preBidIds,
   miniPreviewTitle,
   miniPreviewImageUrl,
   miniPreviewLive,
   onPreBid,
-  onStartItem,
   onBuyNow,
   buyNowBusyId,
   onRunGiveaway,
@@ -419,14 +416,11 @@ export function ShopSheet({
   activeItemId: string | null;
   focusItemId?: string | null;
   isHost: boolean;
-  startDisabled: boolean;
-  hostBusy: boolean;
   preBidIds: Set<string>;
   miniPreviewTitle: string;
   miniPreviewImageUrl?: string | null;
   miniPreviewLive: boolean;
   onPreBid: (item: ShowItem) => void;
-  onStartItem?: (item: ShowItem) => void;
   /** Buyer Buy Now purchase; absent for the host. */
   onBuyNow?: (item: ShowItem) => void;
   buyNowBusyId?: string | null;
@@ -646,21 +640,8 @@ export function ShopSheet({
                     {buyNowBusyId === item.item_id ? "Buying…" : "Buy Now"}
                   </Text>
                 </Pressable>
-              ) : isHost && type === "auction" && item.status === "draft" && onStartItem ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Pin and start ${item.title}`}
-                  accessibilityState={{ disabled: hostBusy || startDisabled }}
-                  disabled={hostBusy || startDisabled}
-                  onPress={() => onStartItem(item)}
-                  style={({ pressed }) => [
-                    styles.preBid,
-                    (hostBusy || startDisabled) && styles.preBidDone,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.preBidText}>Pin & start</Text>
-                </Pressable>
+              ) : isHost && type === "auction" && item.status === "draft" ? (
+                <Text style={styles.preBidText}>Queued</Text>
               ) : type === "auction" && item.status === "draft" ? (
                 <Pressable
                   accessibilityRole="button"
@@ -702,7 +683,7 @@ export function ShopSheet({
 /**
  * One wiring point for every live-room sheet so web and native rooms
  * behave identically. Screens own only the open-sheet state plus
- * room-specific callbacks (boost, pre-bid, pin, custom bid).
+ * room-specific callbacks (boost, pre-bid, custom bid).
  */
 export function LiveRoomSheets(props: {
   kind: LiveSheetKind;
@@ -722,15 +703,12 @@ export function LiveRoomSheets(props: {
     activeItemId: string | null;
     focusItemId?: string | null;
     isHost: boolean;
-    startDisabled: boolean;
-    hostBusy: boolean;
     preBidIds: Set<string>;
     miniPreviewTitle: string;
     miniPreviewImageUrl?: string | null;
     miniPreviewLive: boolean;
     onPreBid: (item: ShowItem) => void;
-    onStartItem?: (item: ShowItem) => void;
-    onBuyNow?: (item: ShowItem) => void;
+      onBuyNow?: (item: ShowItem) => void;
     buyNowBusyId?: string | null;
     onRunGiveaway?: (item: ShowItem) => void;
     giveawayBusy?: boolean;

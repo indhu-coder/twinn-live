@@ -249,7 +249,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     };
   }, [auction.isEnded, auction.pinnedItemId, auction.settlementStatus, auction.settlementEventSeq, resolvedShowId]);
   const pinnedItem = useMemo(
-    () => auction.pinnedItem ?? "Waiting for pinned item",
+    () => auction.pinnedItem ?? "Up next",
     [auction.pinnedItem],
   );
   const showEnded = auction.showEnded || showStatus === "ended";
@@ -261,6 +261,11 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
   const pinnedShowItem = showItems.find(
     (item) => item.item_id === auction.pinnedItemId,
+  );
+  // Between items / upcoming: feed page still clearly displays the
+  // next queued product (image/title/price), never a blank poster.
+  const nextQueuedItem = showItems.find(
+    (item) => item.status === "draft" && listingTypeOf(item) === "auction",
   );
   const formatMoney = (cents: number) =>
     (cents / 100).toLocaleString("en-IN", {
@@ -355,18 +360,21 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       setBuyNowBusyId(null);
     }
   };
-  const startItemInRoom = async (item: ShowItem) => {
+  // Go Live tap is the only trigger (never on open/select): starts
+  // the first queued auction; between items, starts the next queued.
+  const goLiveNext = async () => {
     if (!isHost || hostBusy || !resolvedShowId) return;
     setHostBusy(true);
     try {
-      await apiRequest(`/api/shows/${resolvedShowId}/start-next`, authToken, {
-        method: "POST",
-        body: JSON.stringify({ item_id: item.item_id }),
-      });
-      showToast(`Pinned ${item.title} — 60-second auction started`);
+      const result = await apiRequest<{ title: string }>(
+        `/api/shows/${resolvedShowId}/start-next`,
+        authToken,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      showToast(`● Live: ${result.title} — buyers can bid now`);
       setSheet(null);
     } catch (reason) {
-      showToast(reason instanceof Error ? reason.message : "Unable to start that item.");
+      showToast(reason instanceof Error ? reason.message : "Unable to go live.");
     } finally {
       setHostBusy(false);
     }
@@ -374,7 +382,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
   const productFallback = (
     <ItemImage
-      imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
+      imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url ?? nextQueuedItem?.image_url}
       title={auction.pinnedItem ?? showTitle ?? "Live show"}
       height={feedMode && pageHeight ? pageHeight : 760}
       square
@@ -555,7 +563,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           setBoostCount((count) => count + 1);
           showToast(
             isHost
-              ? "Pinned item highlighted (prototype boost)"
+              ? "Live item highlighted (prototype boost)"
               : "Boost sent 🚀 (prototype)",
           );
         }}
@@ -574,8 +582,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           activeItemId: showEnded || auction.isEnded ? null : auction.pinnedItemId,
           focusItemId: focusItemId ?? null,
           isHost,
-          startDisabled: Boolean(auction.pinnedItemId) && !auction.isEnded,
-          hostBusy,
           preBidIds,
           miniPreviewTitle: auction.pinnedItem ?? showTitle ?? "Live show",
           miniPreviewImageUrl: auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url,
@@ -584,7 +590,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             setPreBidIds((existing) => new Set(existing).add(item.item_id));
             showToast(`Pre-bid noted for ${item.title} (prototype)`);
           },
-          onStartItem: isHost && !showEnded ? (item) => void startItemInRoom(item) : undefined,
           onBuyNow: !isHost && showLive ? (item) => void buyNow(item) : undefined,
           buyNowBusyId,
           onRunGiveaway: isHost && showLive ? (item) => void runGiveaway(item) : undefined,
@@ -643,11 +648,13 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           />
         ) : null}
         <PinnedProductOverlay
-          title={pinnedItem}
-          imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
-          priceLabel={formatMoney(
-            auction.isEnded ? frozenCents : auction.currentBidCents,
-          )}
+          title={auction.pinnedItem ?? nextQueuedItem?.title ?? pinnedItem}
+          imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url ?? nextQueuedItem?.image_url}
+          priceLabel={
+            !auction.pinnedItemId && nextQueuedItem
+              ? formatPrice(nextQueuedItem.starting_price, showCurrency)
+              : formatMoney(auction.isEnded ? frozenCents : auction.currentBidCents)
+          }
           estimateLabel={estimate((auction.isEnded ? frozenCents : auction.currentBidCents) / 100)}
           timerLabel={auction.isEnded ? "Ended" : auction.countdown}
           statusLabel={
@@ -656,7 +663,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                 ? "SOLD ITEM"
                 : "ENDED ITEM"
               : auction.pinnedItemId
-                ? "PINNED ITEM"
+                ? "LIVE ITEM"
                 : "UP NEXT"
           }
           conditionLabel={
@@ -670,6 +677,20 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           {auction.bidError ? (
             <Text accessibilityRole="alert" style={styles.bidBarError}>{auction.bidError}</Text>
           ) : null}
+                {isHost && !showEnded && !liveNow ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={showLive ? "Start next queued item" : "Go live with first queued product"}
+            accessibilityState={{ disabled: hostBusy }}
+            disabled={hostBusy}
+            onPress={() => void goLiveNext()}
+            style={({ pressed }) => [styles.videoStartButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.videoStartText}>
+              {hostBusy ? "Starting…" : showLive ? "▶ Next item" : "● Go Live"}
+            </Text>
+          </Pressable>
+        ) : null}
         <LiveBidBar
             state={
               !resolvedShowId

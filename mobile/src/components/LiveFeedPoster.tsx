@@ -25,8 +25,27 @@ export function LiveFeedPoster({
 }) {
   const live = isShowLive(show);
   const ended = show.status === "ended";
+  const betweenItems = !live && !ended && show.status === "live";
   const coverTitle =
     show.live_item?.title ?? show.cover_item_title ?? show.title;
+  const coverPrice = show.live_item?.starting_price ?? show.starting_price;
+  const statusLabel = live
+    ? "● LIVE NOW"
+    : ended
+      ? "ENDED"
+      : betweenItems
+        ? "UP NEXT"
+        : "UPCOMING";
+  const products = show.products?.length
+    ? show.products
+    : (show.item_titles ?? []).map((title, i) => ({
+        item_id: `${show.show_id}-${i}`,
+        title,
+        image_url: i === 0 ? show.cover_image_url : null,
+        starting_price: i === 0 ? show.starting_price ?? "" : "",
+        status: "draft",
+        listing_type: "auction",
+      }));
   return (
     <View style={[styles.page, { height: pageHeight }]}>
       <ItemImage
@@ -52,21 +71,49 @@ export function LiveFeedPoster({
           </View>
           <View style={[styles.livePill, !live && styles.idlePill]}>
             <Text style={[styles.livePillText, !live && styles.idlePillText]}>
-              {live ? "● LIVE" : ended ? "ENDED" : "UPCOMING"}
+              {statusLabel}
             </Text>
           </View>
         </View>
       </View>
       <View style={styles.bottom}>
-        <Text numberOfLines={2} style={styles.coverTitle}>
-          {coverTitle}
-        </Text>
-        <Text style={styles.meta}>
-          {show.item_count} {show.item_count === 1 ? "product" : "products"}
-          {show.starting_price
-            ? ` · from ${show.currency === "INR" ? "₹" : ""}${show.starting_price}`
-            : ""}
-        </Text>
+        <View style={styles.productPanel}>
+          <Text style={styles.productStatus}>
+            {live ? "● Live product" : betweenItems ? "Up next product" : ended ? "Show ended" : "Upcoming product"}
+          </Text>
+          <Text numberOfLines={2} style={styles.coverTitle}>
+            {coverTitle}
+          </Text>
+          <Text style={styles.meta}>
+            {coverPrice
+              ? `${live ? "Bidding from" : "Starts"} ${show.currency === "INR" ? "₹" : ""}${coverPrice} · `
+              : ""}
+            {show.item_count} {show.item_count === 1 ? "product" : "products"} in this show
+          </Text>
+          {products.length > 1 ? (
+            <View style={styles.productStrip}>
+              {products.slice(0, 4).map((product) => (
+                <View key={product.item_id} style={styles.productChip}>
+                  <View style={styles.productChipThumb}>
+                    <ItemImage imageUrl={product.image_url} title={product.title} height={40} />
+                  </View>
+                  <Text numberOfLines={1} style={styles.productChipTitle}>
+                    {product.title}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.productChipMeta}>
+                    {product.status === "active"
+                      ? "● LIVE"
+                      : product.status === "sold"
+                        ? "Sold"
+                        : product.starting_price
+                          ? `${show.currency === "INR" ? "₹" : ""}${product.starting_price}`
+                          : "Upcoming"}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Watch ${show.title}`}
@@ -74,7 +121,7 @@ export function LiveFeedPoster({
           style={({ pressed }) => [styles.watchButton, pressed && styles.pressed]}
         >
           <Text style={styles.watchText}>
-            {live ? "Watch live & bid" : ended ? "View show" : "Open show"}
+            {live ? "Watch live & bid" : ended ? "View show" : "Open live show"}
           </Text>
         </Pressable>
         <Text style={styles.swipeHint}>Scroll for the next live show ↓</Text>
@@ -168,14 +215,26 @@ const styles = StyleSheet.create({
   bottom: {
     position: "absolute",
     left: spacing.lg,
-    right: 92,
+    right: spacing.lg,
     bottom: spacing.xl,
     gap: 8,
     zIndex: 20,
   },
+  productPanel: {
+    backgroundColor: "rgba(0,0,0,0.55)",
+    borderRadius: 14,
+    padding: 12,
+    gap: 4,
+  },
+  productStatus: { color: colors.heartYellow, fontSize: 11, fontWeight: "900", letterSpacing: 1 },
+  productStrip: { flexDirection: "row", gap: 8, marginTop: 6 },
+  productChip: { flex: 1, minWidth: 0, gap: 2 },
+  productChipThumb: { borderRadius: 8, overflow: "hidden" },
+  productChipTitle: { color: colors.liveText, fontSize: 10, fontWeight: "700" },
+  productChipMeta: { color: colors.heartYellow, fontSize: 10, fontWeight: "700" },
   coverTitle: {
     color: colors.liveText,
-    fontSize: 14,
+    fontSize: 17,
     fontWeight: "700",
     textShadowColor: "rgba(0,0,0,.85)",
     textShadowRadius: 8,

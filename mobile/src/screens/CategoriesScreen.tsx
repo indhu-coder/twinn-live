@@ -90,6 +90,23 @@ export function CategoriesScreen() {
         <Text style={styles.subheading}>
           Pick a category to see its products with images and prices.
         </Text>
+        {shows.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open vertical live feed"
+            onPress={() =>
+              router.push({
+                pathname: "/live/[showId]",
+                params: { showId: shows[0].show_id },
+              })
+            }
+            style={({ pressed }) => [styles.blackButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.blackButtonText}>
+              ▶ Watch live feed — scroll shows full-page
+            </Text>
+          </Pressable>
+        ) : null}
 
         {loading && summaries.length === 0 ? (
           <View style={styles.stateBox}>

@@ -1,4 +1,6 @@
+import os
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy import select
@@ -72,7 +74,24 @@ async def settle_winning_bid(
             .order_by(PaymentMethod.is_default.desc(), PaymentMethod.verified_at.desc())
         )
         if payment_method is None:
-            raise ValueError(f"Winner {winner_id} has no verified {currency} payment method")
+            if os.getenv("PAYMENTS_DEMO_MODE", "").strip().lower() != "true":
+                raise ValueError(
+                    f"Winner {winner_id} has no verified {currency} payment method"
+                )
+            # Demo: no payment verification; internal placeholder so
+            # capture/order rows settle with the fake demo capture.
+            payment_method = PaymentMethod(
+                user_id=winner_uuid,
+                provider="razorpay",
+                provider_customer_id=f"cus_demo_{winner_uuid.hex}",
+                provider_payment_method_id=f"pay_demo_{winner_uuid.hex}",
+                currency=currency,
+                verified=True,
+                is_default=True,
+                verified_at=datetime.now(timezone.utc),
+            )
+            session.add(payment_method)
+            await session.flush()
 
         capture = await session.scalar(
             select(PaymentCapture)

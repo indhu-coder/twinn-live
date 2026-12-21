@@ -381,7 +381,7 @@ async def _unique_store_name(session, display_name: str, attempt: int = 0) -> st
 
 
 @router.post("/login")
-async def login(body: LoginRequest) -> dict[str, object]:
+async def login(body: LoginRequest, request: Request) -> dict[str, object]:
     async with AsyncSessionLocal() as session:
         user = await session.scalar(
             select(User).where(User.email == body.email.strip().lower())
@@ -396,6 +396,11 @@ async def login(body: LoginRequest) -> dict[str, object]:
 
         seller_profile = await session.scalar(
             select(SellerProfile.user_id).where(SellerProfile.user_id == user.id)
+        )
+        # Re-arm Redis payment flag lost on Redis DB recreate.
+        from app.payment_verified import ensure_payment_verified
+        await ensure_payment_verified(
+            user.id, getattr(request.app.state, "redis", None)
         )
         return _auth_response(
             user.id,
