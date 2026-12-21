@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 revision="0010_listing_camera_giveaway"
-down_revision="0009_seller_studio_listings_shipping"
+down_revision="0009_seller_studio_shipping"
 branch_labels=None
 depends_on=None
 def upgrade():

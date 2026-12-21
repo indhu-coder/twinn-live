@@ -2,7 +2,7 @@
 condition/category, per-listing shipping profile, seller shipping
 defaults, and order shipping snapshot/status.
 
-Revision ID: 0009_seller_studio_listings_shipping
+Revision ID: 0009_seller_studio_shipping
 Revises: 0008_account_sections
 Create Date: 2026-12-19
 
@@ -26,7 +26,7 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = "0009_seller_studio_listings_shipping"
+revision: str = "0009_seller_studio_shipping"
 down_revision: Union[str, None] = "0008_account_sections"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
