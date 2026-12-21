@@ -49,6 +49,7 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
     if initial_state is not None:
         await websocket.send_json({"type": "auction_state", **initial_state})
     presence_member: str | None = None
+    auth_user_id: str | None = None
     authorization = websocket.headers.get("authorization", "")
     token = (
         authorization[7:]
@@ -58,7 +59,8 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
     if token:
         try:
             authenticated_user = decode_access_token(token)
-            presence_member = str(uuid.UUID(str(authenticated_user.get("sub") or "")))
+            auth_user_id = str(uuid.UUID(str(authenticated_user.get("sub") or "")))
+            presence_member = auth_user_id
         except (HTTPException, ValueError):
             presence_member = None
     if presence_member is not None:
@@ -97,10 +99,10 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
                         # row, never trusted from the client payload.
                         chat_name = str(payload.get("name") or "Viewer")
                         chat_avatar = None
-                        if presence_member is not None:
+                        if auth_user_id is not None:
                             async with AsyncSessionLocal() as session:
                                 sender = await session.get(
-                                    User, uuid.UUID(presence_member)
+                                    User, uuid.UUID(auth_user_id)
                                 )
                             if sender is not None:
                                 chat_name = safe_winner_name(
@@ -112,7 +114,8 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
                             json.dumps(
                                 {
                                     "type": "chat",
-                                    "id": f"{presence_member or 'viewer'}-{asyncio.get_running_loop().time()}",
+                                    "id": str(payload.get("id") or f"{auth_user_id or 'viewer'}-{asyncio.get_running_loop().time()}"),
+                                    "sender_id": auth_user_id,
                                     "name": chat_name,
                                     "avatar_url": chat_avatar,
                                     "text": text[:500],
@@ -146,11 +149,23 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
             # placeholder that never matched the token).
             bid_amount = payload.get("bid_amount")
 
+            bidder = None
+            try:
+                async with AsyncSessionLocal() as session:
+                    bidder = await session.get(User, uuid.UUID(bidder_id))
+            except Exception:
+                logger.exception("Failed to look up bidder %s", bidder_id)
+            bidder_name = (
+                safe_winner_name(bidder.display_name, bidder.email)
+                if bidder is not None else None
+            )
             try:
                 result = await engine.place_bid(
                     auction_id=auction_id,
                     bidder_id=bidder_id,
                     bid_amount=bid_amount,
+                    bidder_name=bidder_name,
+                    bidder_avatar_url=bidder.avatar_url if bidder else None,
                 )
             except (ValueError, TypeError):
                 await websocket.send_json({"type": "error", "reason": "invalid_bid_amount"})
@@ -174,9 +189,6 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
                 # settlement re-inserts the winning bid if missing.
                 try:
                     async with AsyncSessionLocal() as session:
-                        bidder = await session.get(
-                            User, uuid.UUID(bidder_id)
-                        )
                         session.add(
                             Bid(
                                 item_id=uuid.UUID(str(bid_item_id)),
@@ -225,6 +237,9 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
                         "next_minimum_bid_cents"
                     ),
                     "highest_bidder_id": result.highest_bidder_id,
+                    "highest_bidder_name": bidder_name if result.accepted else (state or {}).get("highest_bidder_name"),
+                    "winner_name": bidder_name if result.accepted else None,
+                    "highest_bidder_avatar_url": (bidder.avatar_url if bidder else None) if result.accepted else None,
                     "pinned_item_id": bid_item_id,
                     "item_id": bid_item_id,
                     "end_time_ms": result.end_time_ms

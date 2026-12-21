@@ -146,6 +146,8 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
   const [viewerStatus, setViewerStatus] = useState("");
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [viewerRetry, setViewerRetry] = useState(0);
+  const [viewerFailed, setViewerFailed] = useState(false);
+  const [showUnmute, setShowUnmute] = useState(false);
   const [diagnostics, setDiagnostics] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -439,8 +441,9 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     const showRemoteVideo = (track: RemoteTrack) => {
       remoteVideoTrackRef.current = track;
       setHasRemoteVideo(true);
+      setViewerFailed(false);
       setMode("camera"); // auto-switch from product image to seller
-      setViewerStatus("Seller camera is live.");
+      setViewerStatus("");
       setTimeout(attachRemoteVideo, 0);
     };
     const hideRemoteVideo = (message: string) => {
@@ -510,7 +513,8 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     });
     room.on(RoomEvent.Disconnected, () => {
       if (!cancelled) {
-        hideRemoteVideo("Live video disconnected — showing the product. Tap Reconnect video.");
+        setViewerFailed(true);
+        hideRemoteVideo("");
       }
     });
 
@@ -549,9 +553,9 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         }
       } catch (reason) {
         if (!cancelled) {
-          setViewerStatus(
-            `Seller video unavailable — showing the product. Bidding still works. ${fullErrorText(reason)}`,
-          );
+          console.warn("[ShopOn LiveKit] buyer video failed", fullErrorText(reason));
+          setViewerFailed(true);
+          setViewerStatus("");
         }
       }
     })();
@@ -567,6 +571,13 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       setAudioBlocked(false);
     };
   }, [attachRemoteAudio, attachRemoteVideo, authToken, isHost, showId, viewerRetry]);
+
+  useEffect(() => {
+    if (!audioBlocked) { setShowUnmute(false); return; }
+    setShowUnmute(true);
+    const timer = setTimeout(() => setShowUnmute(false), 6000);
+    return () => clearTimeout(timer);
+  }, [audioBlocked]);
 
   const unmuteAudio = async () => {
     try {
@@ -791,22 +802,13 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         /* Buyer: no camera tiles/options ever. Only a small chip
            when action is needed (unmute / reconnect / camera off). */
         <View style={styles.buyerChipWrap} pointerEvents="box-none">
-          {!hasRemoteVideo && viewerStatus ? (
-            <View style={styles.buyerChip}>
-              <Text selectable accessibilityRole="alert" style={styles.buyerChipText}>{viewerStatus}</Text>
-              {diagnostics ? <Text selectable style={styles.diagnosticText}>{diagnostics}</Text> : null}
-              <View style={styles.diagnosticActions}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => setViewerRetry((n) => n + 1)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
-                  <Text style={styles.copyButtonText}>Reconnect video</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Copy LiveKit diagnostics" onPress={() => void copyDiagnostics(`${viewerStatus}\n${diagnostics}`)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
-                  <Text style={styles.copyButtonText}>{copied ? "Copied" : "Copy diagnostics"}</Text>
-                </Pressable>
-              </View>
-            </View>
+          {viewerFailed && !hasRemoteVideo ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => { setViewerFailed(false); setViewerRetry((n) => n + 1); }} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
+              <Text style={styles.compactStartText}>Reconnect video</Text>
+            </Pressable>
           ) : null}
-          {audioBlocked ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Unmute seller audio" onPress={() => void unmuteAudio()} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
+          {audioBlocked && showUnmute ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Unmute seller audio" onPress={() => { setShowUnmute(false); void unmuteAudio(); }} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
               <Text style={styles.compactStartText}>🔊 Tap to unmute</Text>
             </Pressable>
           ) : null}

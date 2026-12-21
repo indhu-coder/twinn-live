@@ -845,7 +845,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sheetCloseText: { color: colors.liveText, fontWeight: "700" },
-  chatOverlay: { position: "absolute", left: 12, bottom: 196, width: "68%", maxWidth: 260, zIndex: 15 },
+  chatOverlay: { position: "absolute", left: 12, bottom: 212, width: "68%", maxWidth: 260, zIndex: 15 },
   chatScroll: { maxHeight: 150 },
   chatContent: { gap: 8, paddingVertical: 2 },
   // Transparent chat (user request): no bubble/yellow background at

@@ -258,6 +258,8 @@ class AuctionEngine:
         auction_id: str,
         bidder_id: str,
         bid_amount: Decimal | str | int,
+        bidder_name: str | None = None,
+        bidder_avatar_url: str | None = None,
     ) -> BidResult:
         bid_cents = self.decimal_to_cents(bid_amount)
         response = await self._place_bid_script(
@@ -300,6 +302,11 @@ class AuctionEngine:
                         "pinned_item_id": result.pinned_item_id,
                         "item_id": result.pinned_item_id,
                         "bidder_id": result.highest_bidder_id,
+                        "highest_bidder_id": result.highest_bidder_id,
+                        "highest_bidder_name": bidder_name,
+                        "winner_name": bidder_name,
+                        "highest_bidder_avatar_url": bidder_avatar_url,
+                        "winner_avatar_url": bidder_avatar_url,
                         "current_price_cents": result.current_price_cents,
                         "min_increment_cents": result.min_increment_cents,
                         "next_minimum_bid_cents": (

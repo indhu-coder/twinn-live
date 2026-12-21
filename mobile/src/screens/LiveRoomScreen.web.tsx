@@ -150,6 +150,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     isHost ? "host" : "viewer",
     authToken,
     user?.display_name || user?.email,
+    user?.id,
   );
   // Role-known gate: until the show payload resolves seller identity,
   // hide bid/host controls so a host never briefly sees a bid button.
@@ -321,6 +322,32 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     showItems.find((item) => item.item_id === auction.pinnedItemId)
       ?.winner_name ??
     null;
+  // Winner list for BOTH roles: every sold/ended item with a winner,
+  // from the show payload (refreshes every 3s + on settlement events),
+  // plus the just-ended current item before the payload catches up.
+  const winners = showItems
+    .filter(
+      (item) =>
+        item.winner_name &&
+        (item.status === "sold" || item.is_auction_ended || item.settlement_status === "pending" || item.settlement_status === "sold"),
+    )
+    .map((item) => ({
+      itemId: item.item_id,
+      title: item.title,
+      winnerName: item.winner_name as string,
+      amountLabel: formatPrice(item.final_price ?? item.sold_price ?? item.highest_bid ?? "0", showCurrency),
+    }));
+  if (
+    auction.isEnded && auction.hasWinner && winnerName &&
+    auction.pinnedItemId && !winners.some((w) => w.itemId === auction.pinnedItemId)
+  ) {
+    winners.push({
+      itemId: auction.pinnedItemId,
+      title: auction.pinnedItem ?? "Item",
+      winnerName,
+      amountLabel: formatMoney(frozenCents),
+    });
+  }
   const pinnedShowItem = showItems.find(
     (item) => item.item_id === auction.pinnedItemId,
   );
@@ -569,7 +596,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
           {/* Left chat overlay (hidden while seller camera setup
               panel occupies that zone) + pinned product card */}
-          {!cameraSetupMode ? <LiveChatOverlay chat={auction.chat} /> : null}
+          <LiveChatOverlay chat={auction.chat} />
           {/* Right rail: More, Clip, Boost, Share, Wallet, Shop */}
           <LiveActionRail
             boosted={boosted}
@@ -587,6 +614,19 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           {/* Bottom overlay stack over the stage: composer, winning
               line, pinned row, Custom/Bid — no black bars. */}
           <View style={styles.bottomStack} pointerEvents="box-none">
+            {!auction.connected ? (
+              <Text style={styles.reconnectText}>Reconnecting live chat & bids…</Text>
+            ) : null}
+            {winners.length > 0 ? (
+              <View style={styles.winnersBox} pointerEvents="none">
+                <Text style={styles.winnersTitle}>🏆 Winners ({winners.length})</Text>
+                {winners.slice(-3).map((w) => (
+                  <Text key={w.itemId} numberOfLines={1} style={styles.winnerRow}>
+                    {w.title} — {w.winnerName} · {w.amountLabel}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
             <LiveChatComposer
               value={chatInput}
               onChangeText={setChatInput}
@@ -735,10 +775,9 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       {/* Won celebration overlay */}
       {auction.isEnded &&
       auction.hasWinner &&
-      winnerName &&
       wonDismissedFor !== auction.pinnedItemId ? (
         <WonOverlay
-          winnerName={winnerName}
+          winnerName={winnerName ?? "Winning buyer"}
           winnerAvatarUrl={
             auction.winnerAvatarUrl ??
             showItems.find((item) => item.item_id === auction.pinnedItemId)
@@ -905,6 +944,10 @@ const styles = StyleSheet.create({
   historyBidder: { color: colors.liveText, fontWeight: "700", fontSize: 12 },
   historyItem: { flex: 1, color: colors.liveMuted, fontSize: 11 },
   historyAmount: { color: colors.heartYellow, fontWeight: "700" },
+  reconnectText: { color: colors.heartYellow, fontSize: 11, fontWeight: "700", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  winnersBox: { alignSelf: "flex-start", maxWidth: "72%", gap: 1 },
+  winnersTitle: { color: colors.heartYellow, fontSize: 11, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
+  winnerRow: { color: colors.liveText, fontSize: 11, fontWeight: "700", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
   bidBarError: { color: "#fca5a5", fontSize: 11, fontWeight: "700", textAlign: "center", paddingBottom: 4 },
   bidBar: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 40 },
   chipRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },

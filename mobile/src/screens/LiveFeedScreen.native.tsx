@@ -13,6 +13,7 @@ import type { ShowSummary } from "../shows";
 import { LiveFeedChrome, LiveFeedState } from "../components/LiveFeedChrome";
 import { LiveFeedEndCard, LiveFeedPoster } from "../components/LiveFeedPoster";
 import { LiveRoomScreen } from "./LiveRoomScreen.native";
+import { LiveErrorBoundary } from "../components/LiveErrorBoundary";
 
 type Props = {
   showId: string;
@@ -80,6 +81,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
     }
     if (index === currentIndex) {
       return (
+        <LiveErrorBoundary label="live-feed">
         <LiveRoomScreen
           showId={item.show.show_id}
           focusItemId={
@@ -91,6 +93,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
           feedMode
           pageHeight={pageHeight}
         />
+        </LiveErrorBoundary>
       );
     }
     return (

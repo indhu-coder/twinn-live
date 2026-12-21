@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { getApiBaseUrl } from "../api";
+import { getApiBaseUrl, getWsBaseUrl } from "../api";
 
 export type ChatMessage = {
   id: string;
@@ -88,6 +88,7 @@ export function useAuctionSocket(
   initialRole?: "host" | "viewer",
   accessToken?: string,
   displayName?: string,
+  currentUserId?: string,
 ): AuctionSocketState {
   const socketRef = useRef<WebSocket | null>(null);
   const [pinnedItem, setPinnedItem] = useState<string | null>(null);
@@ -117,6 +118,7 @@ export function useAuctionSocket(
   const pinnedItemIdRef = useRef<string | null>(null);
   const currentBidRef = useRef(0);
   const hasWinnerRef = useRef(false);
+  const winnerIdRef = useRef<string | null>(null);
   const [role, setRole] = useState<"host" | "viewer">("viewer");
   const [connected, setConnected] = useState(false);
   const bidPendingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -323,6 +325,7 @@ export function useAuctionSocket(
       hasWinnerRef.current = true;
       setHasWinner(true);
       if (typeof state.highest_bidder_id === "string" && state.highest_bidder_id) {
+        winnerIdRef.current = state.highest_bidder_id;
         setWinnerId(state.highest_bidder_id);
       }
       const leaderName =
@@ -379,7 +382,7 @@ export function useAuctionSocket(
   useEffect(() => {
     if (!showId) return;
     const tokenQuery = accessToken ? `?token=${encodeURIComponent(accessToken)}` : "";
-    const socketUrl = `${(process.env.EXPO_PUBLIC_WS_URL ?? "ws://localhost:8000").replace(/\/+$/, "")}/ws/auctions/${showId}${tokenQuery}`;
+    const socketUrl = `${getWsBaseUrl()}/ws/auctions/${showId}${tokenQuery}`;
     let active = true;
     let socket: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -404,7 +407,21 @@ export function useAuctionSocket(
       if (!active) return;
       const message = JSON.parse(event.data);
       if (message.type === "bid_accepted") {
+        const previousLeaderId = winnerIdRef.current;
+        const newLeaderId =
+          typeof (message.highest_bidder_id ?? message.bidder_id) === "string"
+            ? (message.highest_bidder_id ?? message.bidder_id)
+            : null;
         applyAuctionState(message);
+        if (newLeaderId) winnerIdRef.current = newLeaderId;
+        if (
+          currentUserId &&
+          previousLeaderId === currentUserId &&
+          newLeaderId &&
+          newLeaderId !== currentUserId
+        ) {
+          pushToast("You've been outbid — bid again to retake the lead");
+        }
         setBidError(null);
         const amount =
           typeof message.current_price_cents === "number"
@@ -482,9 +499,9 @@ export function useAuctionSocket(
           // Single sold announcement: one chat line. Won overlay +
           // pinned card are the primary visuals; no duplicate toast.
           pushSystemChat(
-            winner && amount != null
-              ? `Sold to ${winner} for ₹${(amount / 100).toLocaleString("en-IN")}`
-              : "Auction ended",
+            amount != null && (winner || message.has_winner === true)
+              ? `🏆 Sold to ${winner ?? "the winning buyer"} for ₹${(amount / 100).toLocaleString("en-IN")}`
+              : "Auction ended — no bids",
             `sold-${String(endedId ?? "current")}`,
           );
         }
@@ -566,16 +583,25 @@ export function useAuctionSocket(
         setSettlementEventSeq((seq) => seq + 1);
       }
       if (message.type === "chat") {
-        setChat((existing) => [
-          ...existing.slice(-59),
-          {
-            id: message.id ?? `${Date.now()}`,
-            name: message.name ?? "User",
-            avatarUrl:
-              typeof message.avatar_url === "string" ? message.avatar_url : null,
-            text: message.text ?? "",
-          },
-        ]);
+        const incomingId = String(message.id ?? `${Date.now()}`);
+        setChat((existing) =>
+          existing.some((m) => m.id === incomingId)
+            ? existing.map((m) =>
+                m.id === incomingId
+                  ? { ...m, name: message.name ?? m.name, avatarUrl: typeof message.avatar_url === "string" ? message.avatar_url : m.avatarUrl }
+                  : m,
+              )
+            : [
+                ...existing.slice(-59),
+                {
+                  id: incomingId,
+                  name: message.name ?? "User",
+                  avatarUrl:
+                    typeof message.avatar_url === "string" ? message.avatar_url : null,
+                  text: message.text ?? "",
+                },
+              ],
+        );
       }
       if (message.role === "host" || message.role === "viewer") {
         setRole(message.role);
@@ -663,9 +689,17 @@ export function useAuctionSocket(
       setBidError("Not connected to the live room yet. Please wait a moment.");
       return;
     }
+    const clientId = `chat-${Date.now()}-${Math.random()}`;
+    // Optimistic echo: sender sees their message instantly even if
+    // the pub/sub round-trip lags; server echo dedupes by this id.
+    setChat((existing) => [
+      ...existing.slice(-59),
+      { id: clientId, name: viewerName, text: trimmed },
+    ]);
     socketRef.current.send(
       JSON.stringify({
         action: "chat",
+        id: clientId,
         name: viewerName,
         text: trimmed,
       }),

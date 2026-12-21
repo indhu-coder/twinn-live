@@ -2,7 +2,7 @@
   "expo": {
     "name": "ShopOn",
     "slug": "twinn-live",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "scheme": "twinn-live",
     "userInterfaceStyle": "light",
     "splash": {
@@ -32,11 +32,12 @@
         "NSMicrophoneUsageDescription": "Allow microphone access for live show hosts.",
         "NSPhotoLibraryUsageDescription": "Allow ShopOn to choose listing photos."
       },
-      "bundleIdentifier": "live.twinn.app"
+      "bundleIdentifier": "live.twinn.app",
+      "buildNumber": "4"
     },
     "android": {
       "package": "live.twinn.app",
-      "versionCode": 1,
+      "versionCode": 4,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

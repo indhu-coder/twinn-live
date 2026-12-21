@@ -1,3 +1,12 @@
+/** WebSocket base: explicit env wins; otherwise derive from the API
+ * URL so hosted browser demos never silently dial localhost for
+ * chat/bids while REST talks to Railway. */
+export function getWsBaseUrl(): string {
+  const explicit = process.env.EXPO_PUBLIC_WS_URL?.replace(/\/+$/, "");
+  if (explicit) return explicit;
+  return getApiBaseUrl().replace(/^https:/, "wss:").replace(/^http:/, "ws:");
+}
+
 export function getApiBaseUrl(): string {
   return (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000").replace(
     /\/+$/,

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  PermissionsAndroid,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -10,16 +12,16 @@ import {
   TextInput,
   View,
 } from "react-native";
-import {
-  AudioSession,
-  LiveKitRoom,
-  VideoTrack,
-  isTrackReference,
-  registerGlobals,
-  useLocalParticipant,
-  useTracks,
-} from "@livekit/react-native";
-import { Track } from "livekit-client";
+// NO static @livekit/react-native import here: loading native
+// WebRTC on live-room entry crashed the app on Android 16 for
+// both seller and buyer. LiveKitStage.native is dynamically
+// imported only after an explicit camera/video tap.
+import type { ComponentType } from "react";
+type LiveKitStageProps = {
+  serverUrl: string; token: string; role: "host" | "viewer";
+  setupMode?: boolean; fallback?: ReactNode;
+  onStatus: (message: string) => void;
+};
 
 import { useAuctionSocket } from "../hooks/useAuctionSocket";
 import { useAuth } from "../auth";
@@ -47,6 +49,7 @@ import type { LiveSheetKind } from "../components/LiveSheets";
 import { ItemImage } from "../components/ItemImage";
 import { Avatar } from "../components/Avatar";
 import { Toast } from "../components/Toast";
+import { LiveErrorBoundary } from "../components/LiveErrorBoundary";
 import { formatPrice, listingTypeOf } from "../components/ItemGallery";
 import type { ShowItem } from "../components/ItemGallery";
 
@@ -79,123 +82,6 @@ type ShowResponse = {
   items?: ShowItem[];
 };
 
-registerGlobals();
-
-function RoomVideoView({ fallback, isHost, setupMode }: { fallback?: ReactNode; isHost: boolean; setupMode?: boolean }) {
-  const tracks = useTracks([Track.Source.Camera]);
-  const refs = tracks.filter(isTrackReference);
-  // Buyer must see the SELLER (remote) track; host sees own preview.
-  // Picking the first ref could show the wrong participant.
-  const cameraTrack =
-    refs.find((ref) => ref.participant.isLocal === isHost) ??
-    refs.find((ref) => !ref.participant.isLocal) ??
-    refs[0];
-
-  return cameraTrack ? (
-    <VideoTrack
-      trackRef={cameraTrack}
-      style={styles.video}
-      objectFit="cover"
-    />
-  ) : (
-    <View style={styles.videoFallback}>
-      {fallback}
-      {isHost && setupMode ? (
-        <Text style={styles.fallbackText}>
-          Tap Allow camera & go live — buyers see you only after that.
-        </Text>
-      ) : !isHost ? (
-        <Text style={styles.fallbackText}>
-          Seller camera isn't live yet — showing the product. It appears automatically when the seller goes live with camera.
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function HostStreamControls({
-  publishEnabled,
-  onAllowCamera,
-  setupMode,
-}: {
-  publishEnabled: boolean;
-  onAllowCamera: () => void;
-  setupMode?: boolean;
-}) {
-  const { localParticipant, isCameraEnabled, isMicrophoneEnabled } =
-    useLocalParticipant();
-
-  if (!setupMode) {
-    // During live: compact icon controls only, no setup panel.
-    return (
-      <View style={styles.compactControls}>
-        {!publishEnabled ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Allow camera and go live to buyers" style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]} onPress={onAllowCamera}>
-            <Text style={styles.compactStartText}>📷 Go live</Text>
-          </Pressable>
-        ) : (
-          <>
-            <Pressable accessibilityRole="button" accessibilityLabel={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}>
-              <Text style={styles.iconText}>{isMicrophoneEnabled ? "🎤" : "🔇"}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void localParticipant.setCameraEnabled(!isCameraEnabled)}>
-              <Text style={styles.iconText}>{isCameraEnabled ? "📷" : "🚫"}</Text>
-            </Pressable>
-            {isCameraEnabled ? <Text style={styles.compactLive}>● Live</Text> : null}
-          </>
-        )}
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.streamControls}>
-      <Text style={styles.streamStatus}>
-        {isCameraEnabled
-          ? "● Live to buyers — camera publishing"
-          : publishEnabled
-            ? "Asking camera permission / publishing…"
-            : "Camera off — buyers see the product image"}
-        {isMicrophoneEnabled ? " · Mic on" : " · Mic muted"}
-      </Text>
-      {!publishEnabled ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Allow camera and go live to buyers"
-          style={({ pressed }) => [styles.streamButton, pressed && styles.pressed]}
-          onPress={onAllowCamera}
-        >
-          <Text style={styles.streamButtonText}>● Allow camera & go live</Text>
-        </Pressable>
-      ) : null}
-      {publishEnabled ? (<>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"}
-        style={({ pressed }) => [styles.streamButton, pressed && styles.pressed]}
-        onPress={() => void localParticipant.setCameraEnabled(!isCameraEnabled)}
-      >
-        <Text style={styles.streamButtonText}>
-          {isCameraEnabled ? "Turn camera off" : "Turn camera on"}
-        </Text>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
-        style={({ pressed }) => [styles.streamButton, pressed && styles.pressed]}
-        onPress={() =>
-          void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)
-        }
-      >
-        <Text style={styles.streamButtonText}>
-          {isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
-        </Text>
-      </Pressable>
-      </>) : null}
-    </View>
-  );
-}
-
 export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeight }: Props) {
   const router = useRouter();
   const { accessToken, user } = useAuth();
@@ -224,6 +110,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   // Native host publishing is opt-in on explicit tap (OS permission
   // prompt then); buyers never publish / never get asked.
   const [publishEnabled, setPublishEnabled] = useState(false);
+  const [liveKitRequested, setLiveKitRequested] = useState(false);
+  const [Stage, setStage] = useState<ComponentType<LiveKitStageProps> | null>(null);
   const [liveKitStatus, setLiveKitStatus] = useState("");
   const [liveKitDiagnosticsText, setLiveKitDiagnosticsText] = useState("");
   const [tokenRetry, setTokenRetry] = useState(0);
@@ -232,12 +120,32 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const [giveawayMessage, setGiveawayMessage] = useState("");
   const showToast = (message: string) => setLocalToast({ message, key: Date.now() });
 
-  useEffect(() => {
-    void AudioSession.startAudioSession();
-    return () => {
-      void AudioSession.stopAudioSession();
-    };
-  }, []);
+  const requestLiveKit = async (host: boolean) => {
+    console.info("[ShopOn LiveCrashGuard2] livekit requested host=", host);
+    try {
+      if (host && Platform.OS === "android") {
+        const granted = await PermissionsAndroid.requestMultiple([
+          PermissionsAndroid.PERMISSIONS.CAMERA,
+          PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+        ]);
+        if (granted[PermissionsAndroid.PERMISSIONS.CAMERA] !== PermissionsAndroid.RESULTS.GRANTED) {
+          setLiveKitStatus("Camera permission denied. Allow camera in Android Settings > Apps > ShopOn > Permissions, then retry.");
+          return;
+        }
+      }
+      setLiveKitStatus(host ? "Starting camera…" : "Connecting seller video…");
+      // Deferred require: Metro executes the LiveKit module only
+      // now, on explicit tap, never on live-room entry.
+      const mod = require("../components/LiveKitStage.native") as { default: ComponentType<LiveKitStageProps> };
+      setStage(() => mod.default);
+      setPublishEnabled(host);
+      setLiveKitRequested(true);
+    } catch (e) {
+      console.error("[ShopOn LiveCrashGuard2] livekit load failed", e);
+      setLiveKitStatus(`Live video could not start — showing the product. Bidding still works. ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const allowCamera = () => void requestLiveKit(true);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -246,6 +154,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     setRoom(null);
     setRoomError("");
     setPublishEnabled(false);
+    setLiveKitRequested(false);
     setLiveKitStatus("");
     const baseUrl = getApiBaseUrl();
     void fetch(
@@ -311,7 +220,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     return () => controller.abort();
   }, [authToken, showId, tokenRetry]);
 
-  const auction = useAuctionSocket(resolvedShowId, room?.role, authToken, user?.display_name || user?.email);
+  const auction = useAuctionSocket(resolvedShowId, room?.role, authToken, user?.display_name || user?.email, user?.id);
 
   useEffect(() => {
     if (!resolvedShowId) return;
@@ -475,48 +384,38 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const roomContent = (
     <View style={[styles.root, feedMode && pageHeight ? { height: pageHeight } : null]}>
       <StatusBar hidden />
-      {room ? (
-        <LiveKitRoom
+      {liveKitRequested && Stage && room && room.token && room.server_url?.startsWith("ws") ? (
+        <Stage
           serverUrl={room.server_url}
           token={room.token}
-          connect
-          audio={room.role === "host" && publishEnabled}
-          video={room.role === "host" && publishEnabled}
-          onConnected={() => setLiveKitStatus("")}
-          onDisconnected={() =>
-            setLiveKitStatus(
-              "Live video disconnected — showing the product. Bidding still works.",
-            )
-          }
-          onError={(error) =>
-            setLiveKitStatus(
-              `Live video unavailable — showing the product. Bidding still works. ${fullErrorText(error)}`,
-            )
-          }
-          onMediaDeviceFailure={() =>
-            setLiveKitStatus(
-              "Camera/microphone permission denied or no device. Allow access in system Settings for ShopOn, then tap Allow camera & go live again.",
-            )
-          }
-        >
-          <RoomVideoView fallback={productFallback} isHost={room.role === "host"} setupMode={cameraSetupMode} />
-          {room.role === "host" ? (
-            <HostStreamControls
-              publishEnabled={publishEnabled}
-              setupMode={cameraSetupMode}
-              onAllowCamera={() => setPublishEnabled(true)}
-            />
-          ) : null}
-        </LiveKitRoom>
+          role={room.role}
+          setupMode={cameraSetupMode}
+          fallback={productFallback}
+          onStatus={setLiveKitStatus}
+        />
       ) : (
         <View style={styles.videoFallback}>
           {productFallback}
           <Text selectable style={styles.fallbackText}>
             {roomError ||
-              (authToken
-                ? "Connecting to live show..."
-                : "Log in to join the live room.")}
+              (!authToken
+                ? "Log in to join the live room."
+                : isHost
+                  ? "Product preview — tap Allow camera & go live when ready. Bidding/chat work without camera."
+                  : "Showing the product. Tap Watch seller video for live camera. Bidding/chat work either way.")}
           </Text>
+          {authToken && room ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isHost ? "Allow camera and go live to buyers" : "Watch seller video"}
+              onPress={() => void requestLiveKit(isHost)}
+              style={({ pressed }) => [styles.videoStartButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.videoStartText}>
+                {isHost ? "● Allow camera & go live" : "▶ Watch seller video"}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
 
@@ -545,7 +444,12 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           {!isHost && room ? <FollowPill sellerName={sellerName} sellerId={sellerId} /> : null}
         </View>
         {liveNow ? <WatchToEarnChip /> : null}
-        {liveKitStatus ? (
+        {liveKitStatus && !isHost ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => { setPublishEnabled(false); setLiveKitRequested(false); setLiveKitStatus(""); setRoom(null); setTokenRetry((n) => n + 1); }} style={({ pressed }) => [styles.diagnosticButton, pressed && styles.pressed]}>
+            <Text style={styles.diagnosticButtonText}>Reconnect video</Text>
+          </Pressable>
+        ) : null}
+        {liveKitStatus && isHost ? (
           <View style={styles.diagnosticBox}>
             <Text selectable accessibilityRole="alert" style={styles.bidError}>
               {liveKitStatus}
@@ -563,6 +467,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                   // Fresh token fetch: a token minted before a key
                   // rotation stays invalid until re-fetched.
                   setPublishEnabled(false);
+                  setLiveKitRequested(false);
                   setLiveKitStatus("");
                   setRoom(null);
                   setTokenRetry((n) => n + 1);
@@ -804,7 +709,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     </View>
   );
 
-  return roomContent;
+  return <LiveErrorBoundary label="live-room">{roomContent}</LiveErrorBoundary>;
 }
 
 const styles = StyleSheet.create({
@@ -989,6 +894,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   streamButtonText: { color: colors.liveText, fontWeight: "700", fontSize: 12 },
+  videoStartButton: { position: "absolute", top: 250, left: 24, minHeight: 44, borderRadius: radii.pill, backgroundColor: colors.live, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, zIndex: 30 },
+  videoStartText: { color: colors.onAccent, fontWeight: "800", fontSize: 12 },
   pressed: { opacity: 0.72 },
   chipRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
   currencyRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: -4 },
