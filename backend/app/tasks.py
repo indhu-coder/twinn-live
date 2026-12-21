@@ -8,7 +8,7 @@ from pathlib import Path
 
 from celery import shared_task
 from redis import Redis
-from redis.asyncio import Redis as AsyncRedis
+from app.redis_client import create_async_redis
 
 from app.db import AsyncSessionLocal
 from app.display_names import safe_winner_name
@@ -249,7 +249,7 @@ def settle_auction(self, auction_id: str, snapshot: dict | None = None) -> str:
             # Out of automatic retries: surface failed (Retry button
             # re-enqueues the same snapshot) instead of pending forever.
             async def _record_failed():
-                redis = AsyncRedis.from_url(REDIS_URL, decode_responses=True)
+                redis = create_async_redis()
                 try:
                     await record_settlement_state(
                         redis,
@@ -417,7 +417,7 @@ async def _settle_auction(
     """
     owns_redis = redis is None
     if owns_redis:
-        redis = AsyncRedis.from_url(REDIS_URL, decode_responses=True)
+        redis = create_async_redis()
     try:
         if snapshot and snapshot.get("item_id"):
             return await _settle_snapshot(

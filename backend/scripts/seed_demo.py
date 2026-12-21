@@ -10,7 +10,6 @@ is available in Seller Studio via POST /api/shows/demo-show/reset.
 import asyncio
 import os
 
-from redis.asyncio import Redis as AsyncRedis
 
 from app.auth import DEMO_PASSWORD
 from app.db import AsyncSessionLocal, engine
@@ -39,7 +38,9 @@ __all__ = [
 
 
 async def seed_demo() -> dict:
-    redis = AsyncRedis.from_url(REDIS_URL, decode_responses=True)
+    from app.redis_client import create_async_redis
+
+    redis = create_async_redis()
     try:
         async with AsyncSessionLocal() as session:
             summary = await reset_demo_show(session, redis)

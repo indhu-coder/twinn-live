@@ -20,7 +20,7 @@ import secrets
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from redis.asyncio import Redis as AsyncRedis
+from app.redis_client import create_async_redis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -523,7 +523,7 @@ async def reset_demo_redis(
     """
     owns_redis = redis is None
     if owns_redis:
-        redis = AsyncRedis.from_url(REDIS_URL, decode_responses=True)
+        redis = create_async_redis()
     try:
         keys = [
             f"auction:{show_id}",
@@ -568,7 +568,7 @@ async def set_payment_verified_flag(buyer_id, redis=None) -> bool:
     """
     owns_redis = redis is None
     if owns_redis:
-        redis = AsyncRedis.from_url(REDIS_URL, decode_responses=True)
+        redis = create_async_redis()
     try:
         await redis.set(f"buyer:payment-verified:{buyer_id}", "1")
         return True

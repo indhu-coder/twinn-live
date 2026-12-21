@@ -102,13 +102,12 @@ async def _seed_demo() -> dict:
     # beyond what the app itself imports. reset_demo_show is the
     # same idempotent refresh scripts.seed_demo runs, minus printing
     # the demo password into hosted logs.
-    from redis.asyncio import Redis as AsyncRedis
+    from app.redis_client import create_async_redis
 
     from app.db import AsyncSessionLocal, engine
     from app.demo_reset import reset_demo_show
 
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    redis = AsyncRedis.from_url(redis_url, decode_responses=True)
+    redis = create_async_redis()
     try:
         async with AsyncSessionLocal() as session:
             summary = await reset_demo_show(session, redis)

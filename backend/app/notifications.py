@@ -39,6 +39,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.config import FREE_SINGLE_SERVICE
+from app.redis_client import redis_mode_setting
 from app.db import AsyncSessionLocal
 from app.models import (
     NotificationLog,
@@ -316,7 +317,7 @@ def enqueue_live_notifications(show_id) -> str:
     in-process asyncio task, same dispatch code.
     """
     try:
-        if FREE_SINGLE_SERVICE:
+        if FREE_SINGLE_SERVICE or redis_mode_setting() == "memory":
             asyncio.get_running_loop().create_task(
                 dispatch_live_notifications(show_id)
             )

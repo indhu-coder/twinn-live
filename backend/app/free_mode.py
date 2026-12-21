@@ -3,7 +3,7 @@
 Render's free tier has no background worker, so in
 FREE_SINGLE_SERVICE mode the FastAPI process itself runs the
 settlement dispatcher: an asyncio task polls the Redis expirations
-set every second (the job Celery Beat + dispatch_expired_auctions
+set adaptively (next expiry; 30s idle) (the job Celery Beat + dispatch_expired_auctions
 does in normal mode) and settles expired auctions in-process via the
 exact same ``_settle_auction`` logic — snapshot capture, per-item
 locks and idempotency are unchanged, only the transport differs.
@@ -20,7 +20,7 @@ import os
 import time
 import uuid
 
-from redis.asyncio import Redis as AsyncRedis
+from app.redis_client import create_async_redis, redis_mode_setting
 
 from app.config import FREE_SINGLE_SERVICE
 from app.settlement_state import record_settlement_state
@@ -65,9 +65,7 @@ async def _settle_with_retries(auction_id: str, snapshot=None, redis=None) -> st
                     auction_id,
                 )
                 try:
-                    client = redis or AsyncRedis.from_url(
-                        REDIS_URL, decode_responses=True
-                    )
+                    client = redis or create_async_redis()
                     try:
                         await record_settlement_state(
                             client,
@@ -125,7 +123,9 @@ def enqueue_settlement(show_id, snapshot: dict | None = None) -> str:
     FastAPI process never imports the worker app otherwise).
     Free mode: in-process scheduling, no broker involved.
     """
-    if free_single_service():
+    # Memory realtime only exists in this process, so settlement
+    # must also run here even if FREE_SINGLE_SERVICE was forgotten.
+    if free_single_service() or redis_mode_setting() == "memory":
         return schedule_settlement(show_id, snapshot)
     from app.celery_app import celery_app
 
@@ -139,14 +139,11 @@ async def dispatch_once(redis) -> int:
     from app.auction.engine import AuctionEngine
     from app.tasks import _item_lock_key, _settlement_lock_key
 
+    # Local clock only: a TIME call every pass burned Upstash quota.
+    # Auction end times are set from the same host clock in memory
+    # mode; with real Redis, sub-second skew cannot settle early in
+    # any user-visible way because finalize re-checks expiry.
     now_ms = int(time.time() * 1000)
-    try:
-        # Server time, like the Celery dispatcher: client clock skew
-        # must not settle an auction early/late.
-        seconds, microseconds = await redis.time()
-        now_ms = seconds * 1000 + microseconds // 1000
-    except Exception:
-        pass
     auction_ids = await redis.zrangebyscore(
         "auction:expirations", "-inf", now_ms, start=0, num=100
     )
@@ -240,23 +237,49 @@ async def _retry_pending_once(redis) -> int:
     return dispatched
 
 
-async def run_dispatcher(redis, *, interval: float = 1.0) -> None:
-    """Dispatcher loop for the FastAPI lifespan (free mode only)."""
+async def next_dispatch_delay(redis, *, idle: float = 30.0) -> float:
+    """Sleep until next expiry (active: fast; idle: slow).
+
+    One ZRANGE per wake instead of 2 commands/second forever:
+    idle burn drops from ~172,800/day to ~2,880/day on real Redis,
+    and zero in memory mode. Auctions are 60s, so waking at the
+    next expiry (min 0.25s, max idle) settles on time.
+    """
+    try:
+        rows = await redis.zrange(
+            "auction:expirations", 0, 0, withscores=True
+        )
+    except Exception:
+        return idle
+    if not rows:
+        return idle
+    score = rows[0][1] if isinstance(rows[0], (tuple, list)) else None
+    if score is None:
+        return 1.0
+    delay = (float(score) - time.time() * 1000) / 1000
+    return min(max(delay, 0.25), idle)
+
+
+async def run_dispatcher(redis, *, interval: float = 30.0) -> None:
+    """Adaptive dispatcher loop for the FastAPI lifespan."""
     logger.info("Free single-service settlement dispatcher started")
-    tick = 0
+    last_retry = 0.0
     try:
         while True:
+            delay = interval
             try:
                 await dispatch_once(redis)
-                tick += 1
-                if tick % 60 == 0:
+                now = time.monotonic()
+                if now - last_retry >= 300:
+                    last_retry = now
                     await _retry_pending_once(redis)
+                delay = await next_dispatch_delay(redis, idle=interval)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                # A Redis/Upstash hiccup must never crash the API.
                 logger.exception("Settlement dispatcher pass failed")
-            await asyncio.sleep(interval)
+                delay = min(interval, 5.0)
+            await asyncio.sleep(delay)
     except asyncio.CancelledError:
         logger.info("Free single-service settlement dispatcher stopped")
         raise
