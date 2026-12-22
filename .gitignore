@@ -39,3 +39,6 @@ Thumbs.db
 
 # Uploaded profile pictures (runtime state)
 backend/uploads/
+
+**/dump.rdb
+**/celerybeat-schedule*
