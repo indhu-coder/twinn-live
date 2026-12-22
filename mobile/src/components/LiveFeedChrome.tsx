@@ -3,17 +3,16 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, radii, spacing } from "../theme";
 
 /**
- * Immersive feed chrome: back-to-products button (bottom tabs are
- * hidden in the feed, this is the clear exit) + page indicator.
- * Sits above the active room/poster overlays.
+ * Immersive feed chrome: back-to-products button only (bottom tabs
+ * are hidden in the feed, this is the clear exit). No page
+ * indicator — vertical scroll between shows works silently
+ * (user correction 2026-12-21).
  */
 export function LiveFeedChrome({
-  index,
-  total,
   onBack,
 }: {
-  index: number;
-  total: number;
+  index?: number;
+  total?: number;
   onBack: () => void;
 }) {
   return (
@@ -26,13 +25,6 @@ export function LiveFeedChrome({
       >
         <Text style={styles.backText}>⌄</Text>
       </Pressable>
-      {total > 1 ? (
-        <View style={styles.indicator} pointerEvents="none">
-          <Text style={styles.indicatorText}>
-            {Math.min(index + 1, total)} / {total} · scroll for next show ↕
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -72,18 +64,21 @@ export function LiveFeedState({
 }
 
 const styles = StyleSheet.create({
+  // Zone: back chevron top-right corner (seller identity owns
+  // top-left, viewer pill sits left of the chevron). No page
+  // indicator anywhere.
   root: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
+    bottom: 0,
     zIndex: 60,
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    padding: 12,
   },
   backButton: {
+    position: "absolute",
+    top: 12,
+    right: 12,
     width: 36,
     height: 36,
     borderRadius: 18,
@@ -94,18 +89,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   backText: { color: colors.liveText, fontSize: 20, fontWeight: "700", lineHeight: 22 },
-  indicator: {
-    minHeight: 32,
-    borderRadius: radii.pill,
-    backgroundColor: "rgba(0,0,0,.62)",
-    borderWidth: 1,
-    borderColor: colors.liveBorder,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 12,
-    marginTop: 6,
-  },
-  indicatorText: { color: colors.liveText, fontSize: 11, fontWeight: "700" },
   stateRoot: {
     flex: 1,
     backgroundColor: colors.liveBackground,

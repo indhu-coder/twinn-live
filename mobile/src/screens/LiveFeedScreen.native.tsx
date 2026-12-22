@@ -119,7 +119,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
           }
           renderItem={renderPage}
           pagingEnabled
-          snapToInterval={pageHeight}
+          nestedScrollEnabled
           decelerationRate="fast"
           showsVerticalScrollIndicator={false}
           initialScrollIndex={initialIndex}

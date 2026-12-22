@@ -458,15 +458,6 @@ const styles = StyleSheet.create({
   displayName: { color: acct.muted, fontSize: 12 },
   bio: { color: acct.text, fontSize: 12, lineHeight: 17 },
   actionRow: { flexDirection: "row", gap: 10, marginTop: 6 },
-  messagesPill: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: 999,
-    backgroundColor: "#ffffff",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  messagesText: { color: "#111111", fontSize: 12, fontWeight: "800" },
   editPill: {
     flex: 1,
     minHeight: 42,

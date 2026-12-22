@@ -526,12 +526,9 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
         onRunGiveaway={() => void runGiveaway()}
       />
 
-      {/* Left chat overlay + pinned product card */}
-      {!cameraSetupMode ? (
-        <View style={styles.chatWrap} pointerEvents="box-none">
-          <LiveChatOverlay chat={auction.chat} />
-        </View>
-      ) : null}
+      {/* Chat lives in flow inside the bottom stack (below), above
+          the composer — never an absolute overlay that can collide
+          with bid/sold messages. */}
       {/* Right action rail: heart, Boost, Clip, Wallet, Shop */}
       <View style={styles.railWrap} pointerEvents="box-none">
         <LiveActionRail
@@ -628,6 +625,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
       {/* Chat composer + Custom/Bid row above the bottom edge */}
       <View style={styles.bottomStack}>
+        <LiveChatOverlay chat={auction.chat} />
         <LiveChatComposer
           value={chatInput}
           onChangeText={setChatInput}
@@ -786,7 +784,6 @@ const styles = StyleSheet.create({
   diagnosticActions: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   diagnosticButton: { minHeight: 32, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
   diagnosticButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 10 },
-  chatWrap: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 15 },
   pinnedWrap: {
     position: "absolute",
     left: 0,

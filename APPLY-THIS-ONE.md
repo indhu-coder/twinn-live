@@ -1,79 +1,72 @@
-# ShopOn — apply this one (2026-12-21 go-live + listing photos + corrections 3-5)
+# ShopOn — apply this one (2026-12-21 chat overlay + feed scroll)
 
-Supersedes `shopon-cumulative-apply-this-one-2026-12-21-chat-payment-feed.zip`
-and every earlier package. APK is ON HOLD — more corrections may fold
-into the next cumulative before any APK build. Do not build the APK yet.
+Supersedes `shopon-cumulative-apply-this-one-2026-12-21-golive-listing-photos.zip`
+and every earlier package. APK is ON HOLD until you say ready.
 
 ## What changed
 
-1. **Go Live is the only trigger.** No pin-and-start selection anywhere
-   (Seller Studio, vertical feed, live room Shop sheet, gallery).
-   Opening/selecting a show or product starts nothing. When the seller
-   taps **● Go Live** (Seller Studio Go Live tab, or the host button in
-   the live room/feed), the first queued auction product goes live
-   immediately for buyers. Queue order = Listings order (reorder with
-   ↑/↓). Between items the host button reads **▶ Next item** and starts
-   the next queued product.
-2. **Listing photos: 8 rectangle slots.** Capture 1 → slot 1, capture 2
-   → slot 2, sequentially (web camera stays open for the next shot).
-   Gallery multi-pick fills the next empty slots in order. Tap a filled
-   slot to select it as cover — COVER badge + yellow border on that
-   slot only, **no cover button/icon below**, slot order never changes.
-   ↻ on a slot re-captures/replaces it, ✕ removes it.
-3. **No saved chats/messages UI.** Home header message icon and Profile
-   Messages button removed for buyer and seller. Live chat inside the
-   live room is unchanged. (Saved products/shows in Activity remain.)
-4. **Demo payment verification removed.** With
-   `PAYMENTS_DEMO_MODE=true`, bidding and Buy Now require no verified
-   payment flag/method and show no payment-verification message;
-   settlement uses an internal demo placeholder silently. The verified
-   payment gate applies only when demo mode is off (real mode).
-5. **Vertical feed shows products.** Every full-page feed page clearly
-   displays product image, title, price and live status
-   (● LIVE NOW / UP NEXT / UPCOMING / ENDED), plus a product strip
-   (thumbnails, titles, prices) per show — buyer and seller, including
-   between items and upcoming shows (next queued product, never a sold
-   one). Active room between items shows the next queued product.
+1. **Chat/bid messages no longer overlay each other** (seller + buyer,
+   web + native). Chat is now in flow inside the bottom stack,
+   directly above the Say-something composer — transparent, left,
+   fixed max height (88px), newest at the bottom. Bid/system/sold
+   messages are single-line, sequential, inside that same chat zone.
+   Nothing is absolutely positioned over the composer any more.
+2. **No accumulative Winners list in the room.** Removed entirely.
+   Winner = one sold chat line + Won overlay + pinned SOLD card.
+   Winner history lives in Activity/Orders only.
+3. **No page indicator.** The "1 / 2 · scroll for next show" pill is
+   removed (both roles, web + native). Vertical scroll between shows
+   works silently. Back chevron stays top-right.
+4. **Vertical feed scrolls to next show again.** Web: scroll-snap
+   changed mandatory → proximity and `pagingEnabled` removed (that
+   combo snapped small wheel/trackpad scrolls back to the same
+   page); explicit overflow/touch-action on the feed container; the
+   live room no longer mounts a nested ScrollView in feed mode (it
+   captured wheel/touch); chat is display-only (`pointerEvents:
+   none`) so wheel/swipe over chat scrolls the feed. Native:
+   FlatList paging only (snapToInterval conflict removed),
+   nestedScrollEnabled. Composer, rail, bid and other controls stay
+   tappable; everywhere else scrolls.
+5. **Zones at phone height:** right rail anchored above the bottom
+   stack and compacted (Shop/Wallet no longer cover pinned price or
+   Bid), pinned card reserves right rail space, host "pin lots"
+   note removed (Next item / Go Live button only).
+6. **Cleanup included:** Profile Messages button removal (file was
+   missing from the last push) and `.gitignore` now covers
+   `dump.rdb` + `celerybeat-schedule-wal`. After pushing, remove the
+   junk already in the repo once:
+   `git rm --cached dump.rdb backend/celerybeat-schedule-wal`
+
+Everything from the go-live/listing-photos package is preserved:
+Go Live tap only, 8 sequential listing photo slots tap-to-cover,
+no saved chats/messages, no demo payment verification, vertical
+feed products, chat/winner single line, buyer video clean,
+crash-fix2 lazy LiveKit.
 
 ## Apply
 
 1. Unzip over `D:\Twinn.live\whatnot-commercial` (overwrite).
-2. `git status` — commit ALL changed files (`git add -A`), first check
-   no `.env` is listed. Expected changed areas include:
-   `SellerStudioScreen.tsx`, `LiveRoomScreen.web.tsx`,
-   `LiveRoomScreen.native.tsx`, `ListingPhotoCapture.tsx`,
-   `LiveFeedPoster.tsx`, `HomeFeedScreen.tsx`, `ProfileScreen.tsx`,
-   `LiveSheets.tsx`, `ItemGallery.tsx`, `shows.ts`, `useLiveFeed.ts`,
-   backend `shows.py`, `settlement.py`, `payment_verified.py`,
-   `auction/engine.py`, `auction/place_bid.lua`, `memory_redis.py`,
-   and backend tests.
-3. Commit + push. Railway must reach **Success** (backend changed).
-   Netlify redeploys from the same push if auto-deploy is on; if the
-   site still looks old, Deploys → Trigger deploy → Clear cache.
-4. Browser demo: Expo web `--clear` with hosted
-   `EXPO_PUBLIC_API_URL` / `EXPO_PUBLIC_WS_URL` in the same PowerShell
-   window, hard-refresh, fresh login both windows.
+2. Commit ALL changed files, check no `.env`:
+   ```powershell
+   cd D:\Twinn.live\whatnot-commercial
+   git add -A
+   git status
+   git commit -m "chat overlay + feed scroll fix"
+   git push
+   ```
+   Changed areas: `LiveRoomChrome.tsx`, `LiveFeedChrome.tsx`,
+   `LiveRoomScreen.web.tsx`, `LiveRoomScreen.native.tsx`,
+   `LiveFeedScreen.web.tsx`, `LiveFeedScreen.native.tsx`,
+   `ProfileScreen.tsx`, `.gitignore`, `APPLY-THIS-ONE.md`.
+3. Railway deployment Success (frontend-only change; backend
+   redeploys unchanged).
+4. Browser two-window verify (seller + buyer incognito, hosted env
+   in one PowerShell window, Expo web `--clear`, hard-refresh):
+   chat + bid lines sequential above composer, no overlap, no
+   Winners list, sold = one line + Won overlay, no page indicator,
+   mouse wheel / swipe scrolls full-page to next show and back,
+   composer/rail/bid still tappable.
+5. Netlify: set site visibility Public, then Deploys shows the new
+   commit Published (clear-cache redeploy if it looks old).
 
-## Verify (two windows)
-
-- Seller: Seller Studio → Go Live tab shows queue order + one
-  **● Go Live** button, no select/pin list. Tap Go Live → first queued
-  product live, buyer sees it and can bid/chat with **no payment
-  verification message** (demo mode).
-- Buyer: scroll vertical feed — each page shows product image/title/
-  price/status + product strip; between items page shows Up next
-  product. No message icon on Home, no Messages on Profile.
-- Seller listing editor: capture photos fill rectangles 1,2,3…;
-  tap slot 3 → COVER badge moves there, order unchanged, no cover
-  button below; upload multiple fills next slots; ↻/✕ work.
-- Auction ends → Winners list both sides; host **▶ Next item** starts
-  next queued product. End show → ENDED both sides.
-
-## Notes
-
-- Prepared/tested remotely: backend 157 tests passed (Redis concurrency
-  excluded), clean `npm ci`, tsc only pre-existing LiveFeedScreen
-  platform-module error, Expo web export succeeds. Not yet tested on
-  your machine/phone.
-- APK on hold per your instruction; this package folds corrections
-  1-5, more may follow before the build.
+APK build only when you say ready.

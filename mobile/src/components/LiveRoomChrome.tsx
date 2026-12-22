@@ -101,7 +101,7 @@ export function LiveActionRail({
         style={({ pressed }) => [styles.shopRailButton, pressed && styles.pressed]}
       >
         <View style={styles.shopThumb}>
-          <ItemImage imageUrl={shopThumbUrl} title={shopThumbTitle} height={44} />
+          <ItemImage imageUrl={shopThumbUrl} title={shopThumbTitle} height={38} />
         </View>
         {shopCount != null && shopCount > 0 ? (
           <View style={styles.shopBadge}>
@@ -305,7 +305,9 @@ export function LiveChatOverlay({ chat }: { chat: ChatMessage[] }) {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [chat.length]);
   return (
-    <View style={styles.chatOverlay} pointerEvents="box-none">
+    // Display-only: pointerEvents none so mouse wheel / touch swipe
+    // over chat scrolls the vertical feed to the next show.
+    <View style={styles.chatOverlay} pointerEvents="none">
       <ScrollView
         ref={scrollRef}
         style={styles.chatScroll}
@@ -320,10 +322,10 @@ export function LiveChatOverlay({ chat }: { chat: ChatMessage[] }) {
             !message.system ||
             !all.slice(index + 1).some((m) => m.system && m.text === message.text),
           )
-          .slice(-30)
+          .slice(-12)
           .map((message) =>
           message.system ? (
-            <Text key={message.id} style={styles.systemText}>
+            <Text key={message.id} numberOfLines={1} style={styles.systemText}>
               {message.text}
             </Text>
           ) : (
@@ -331,7 +333,7 @@ export function LiveChatOverlay({ chat }: { chat: ChatMessage[] }) {
               <Avatar name={message.name} avatarUrl={message.avatarUrl} size={30} />
               <View style={styles.chatBubbleText}>
                 <Text numberOfLines={1} style={styles.chatName}>{message.name}</Text>
-                <Text style={styles.chatText}>{message.text}</Text>
+                <Text numberOfLines={2} style={styles.chatText}>{message.text}</Text>
               </View>
             </View>
           ),
@@ -700,9 +702,7 @@ export function LiveBidBar({
       ) : null}
       {state === "loading" ? (
         <Text style={styles.bidNote}>Loading room…</Text>
-      ) : state === "host" ? (
-        <Text style={styles.bidNote}>You are hosting — pin lots from Shop</Text>
-      ) : state === "awaiting" ? (
+      ) : state === "host" ? null : state === "awaiting" ? (
         <View style={styles.awaitingBar}>
           <Text style={styles.awaitingText}>Awaiting Next Item</Text>
         </View>
@@ -759,7 +759,10 @@ const styles = StyleSheet.create({
   estimateText: { color: "rgba(255,255,255,.72)", fontSize: 10, lineHeight: 12, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   bidEstimate: { color: colors.onYellow, fontSize: 10, lineHeight: 12, opacity: 0.75 },
   pressed: { opacity: 0.72 },
-  rail: { position: "absolute", right: 6, top: "41%", width: 52, alignItems: "center", gap: 7, zIndex: 20 },
+  // Rail zone: anchored above the bottom stack (chat+composer+
+  // pinned+bid ≈ 306px max) so Shop/Wallet never cover the pinned
+  // price or Bid button; compact so its top clears the Giveaway card.
+  rail: { position: "absolute", right: 6, bottom: 314, width: 52, alignItems: "center", gap: 4, zIndex: 20 },
   heartWrap: { alignItems: "center", justifyContent: "center" },
   heartLayer: {
     position: "absolute",
@@ -785,9 +788,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   heartIcon: { color: colors.heartYellow, fontSize: 20, lineHeight: 23, textShadowColor: "rgba(0,0,0,.6)", textShadowRadius: 3 },
-  railButton: { width: 52, minHeight: 40, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
+  railButton: { width: 52, minHeight: 34, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
   railButtonBoosted: { opacity: 1 },
-  railIcon: { color: colors.liveText, fontSize: 24, lineHeight: 26, fontWeight: "300", textShadowColor: "rgba(0,0,0,.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  railIcon: { color: colors.liveText, fontSize: 21, lineHeight: 23, fontWeight: "300", textShadowColor: "rgba(0,0,0,.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   railLabel: { color: colors.liveText, fontSize: 10, fontWeight: "600", lineHeight: 12, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   railBadge: { position: "absolute", top: -2, right: 2, minWidth: 20, height: 17, borderRadius: 9, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", paddingHorizontal: 4, zIndex: 2 },
   railBadgeText: { color: "#111111", fontSize: 10, fontWeight: "800" },
@@ -845,9 +848,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   sheetCloseText: { color: colors.liveText, fontWeight: "700" },
-  chatOverlay: { position: "absolute", left: 12, bottom: 212, width: "68%", maxWidth: 260, zIndex: 15 },
-  chatScroll: { maxHeight: 150 },
-  chatContent: { gap: 8, paddingVertical: 2 },
+  // Chat zone: IN FLOW inside the bottom stack, directly above the
+  // composer. It can never overlap the composer/pinned/bid rows or
+  // any message list, whatever the stack height. Transparent, left,
+  // fixed max height, newest at the bottom.
+  chatOverlay: { alignSelf: "flex-start", width: "70%", maxWidth: 260, zIndex: 15 },
+  chatScroll: { maxHeight: 88 },
+  chatContent: { gap: 5, paddingVertical: 2, flexGrow: 1, justifyContent: "flex-end" },
   // Transparent chat (user request): no bubble/yellow background at
   // all — white text with a soft shadow straight over the stage,
   // avatar + name + message inline like the reference.
@@ -867,7 +874,7 @@ const styles = StyleSheet.create({
   composerInput: { flex: 1, minWidth: 0, height: 42, borderRadius: radii.pill, paddingHorizontal: 14, color: colors.liveText, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.52)", fontSize: 12 },
   composerSend: { minWidth: 52, height: 42, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   composerSendText: { color: colors.onYellow, fontWeight: "700" },
-  pinnedCard: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "transparent", zIndex: 16 },
+  pinnedCard: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "transparent", zIndex: 16, paddingRight: 60 },
   pinnedCardBoosted: { opacity: 1 },
   pinnedThumb: { width: 54, height: 54, borderRadius: 10, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,.35)" },
   pinnedInfo: { flex: 1, minWidth: 0, gap: 2 },
@@ -886,7 +893,7 @@ const styles = StyleSheet.create({
   gradient: { position: "absolute", left: 0, right: 0, bottom: 0, height: 180, zIndex: 5 },
   gradientBand: { flex: 1, backgroundColor: "#000000" },
   shopRailButton: { width: 52, alignItems: "center", backgroundColor: "transparent", gap: 3 },
-  shopThumb: { width: 44, height: 44, borderRadius: 9, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,.85)" },
+  shopThumb: { width: 38, height: 38, borderRadius: 9, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,.85)" },
   shopBadge: { position: "absolute", top: -6, right: 0, minWidth: 22, height: 18, borderRadius: 9, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", paddingHorizontal: 5, zIndex: 2 },
   shopBadgeText: { color: "#111111", fontSize: 10, fontWeight: "800" },
   chatRow: { flexDirection: "row", alignItems: "flex-start", gap: 9, maxWidth: "100%" },

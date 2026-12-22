@@ -88,10 +88,22 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
       {pageHeight > 0 ? (
         <ScrollView
           ref={scrollRef}
-          // CSS scroll-snap: each show is one full page.
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          style={[styles.scroll, { scrollSnapType: "y mandatory" } as any]}
-          pagingEnabled
+          // CSS scroll-snap PROXIMITY (not mandatory + pagingEnabled:
+          // that combination snapped small wheel/trackpad scrolls
+          // straight back to the same page, so the feed felt stuck).
+          // Explicit overflow/touch-action so wheel + swipe always
+          // reach this container.
+          style={[
+            styles.scroll,
+            {
+              scrollSnapType: "y proximity",
+              overflowY: "auto",
+              height: "100%",
+              overscrollBehavior: "contain",
+              touchAction: "pan-y",
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            } as any,
+          ]}
           decelerationRate="fast"
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
@@ -102,7 +114,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
             <View
               key={show.show_id}
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              style={[{ height: pageHeight, scrollSnapAlign: "start", scrollSnapStop: "always" } as any]}
+              style={[{ height: pageHeight, scrollSnapAlign: "start", scrollSnapStop: "normal" } as any]}
             >
               {ready && index === activeIndex ? (
                 <LiveRoomScreen
@@ -127,7 +139,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
           ))}
           <View
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            style={[{ height: pageHeight, scrollSnapAlign: "start", scrollSnapStop: "always" } as any]}
+            style={[{ height: pageHeight, scrollSnapAlign: "start", scrollSnapStop: "normal" } as any]}
           >
             <LiveFeedEndCard
               pageHeight={pageHeight}

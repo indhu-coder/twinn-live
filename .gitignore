@@ -26,6 +26,10 @@ web-build/
 # Celery / local state
 celerybeat-schedule
 celerybeat-schedule.*
+celerybeat-schedule-wal
+backend/celerybeat-schedule-wal
+dump.rdb
+*.rdb
 
 # OS / editor
 .DS_Store
