@@ -30,6 +30,58 @@ export function orderShowsForFeed(shows: ShowSummary[]): ShowSummary[] {
   });
 }
 
+export type FeedProduct = NonNullable<ShowSummary["products"]>[number];
+
+export type FeedPage =
+  | { kind: "room"; key: string; show: ShowSummary; roomIndex: number }
+  | {
+      kind: "product";
+      key: string;
+      show: ShowSummary;
+      product: FeedProduct;
+      roomIndex: number;
+    }
+  | { kind: "end"; key: string };
+
+/**
+ * Feed pages: each show (live first, then upcoming, ended last)
+ * contributes its room page followed by full-length pages for its
+ * upcoming products in queue order, so the buyer can scroll the
+ * vertical feed through the next items, not just the next show.
+ * The room page poster already shows the live/cover product, so
+ * product pages start from the following queued items. Sold/ended
+ * items never get a page. Tapping a product page jumps back to
+ * that show's room page to watch and bid.
+ */
+export function buildFeedPages(shows: ShowSummary[]): FeedPage[] {
+  const pages: FeedPage[] = [];
+  for (const show of shows) {
+    const roomIndex = pages.length;
+    pages.push({ kind: "room", key: `room-${show.show_id}`, show, roomIndex });
+    if (show.status === "ended") continue;
+    const shownId = show.live_item?.item_id;
+    let skippedCover = Boolean(shownId);
+    for (const product of show.products ?? []) {
+      if (product.status !== "draft") continue;
+      if (product.item_id === shownId) continue;
+      if (!skippedCover) {
+        // Room poster already displays the first queued product.
+        skippedCover = true;
+        continue;
+      }
+      pages.push({
+        kind: "product",
+        key: `product-${product.item_id}`,
+        show,
+        product,
+        roomIndex,
+      });
+    }
+  }
+  pages.push({ kind: "end", key: "end" });
+  return pages;
+}
+
 export function useLiveFeed(initialShowId: string) {
   const [shows, setShows] = useState<ShowSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,7 +137,7 @@ export function useLiveFeed(initialShowId: string) {
         is_live: false,
         cover_image_url: cover?.image_url ?? null,
         cover_item_title: cover?.title ?? null,
-        products: (detail.items ?? []).slice(0, 8).map((item) => ({
+        products: (detail.items ?? []).slice(0, 24).map((item) => ({
           item_id: item.item_id,
           title: item.title,
           image_url: item.image_url ?? null,
@@ -131,10 +183,13 @@ export function useLiveFeed(initialShowId: string) {
     return () => clearInterval(timer);
   }, []);
 
+  const pages = useMemo(() => buildFeedPages(shows), [shows]);
   const initialIndex = useMemo(() => {
-    const direct = shows.findIndex((show) => show.show_id === initialShowId);
+    const direct = pages.findIndex(
+      (page) => page.kind === "room" && page.show.show_id === initialShowId,
+    );
     return direct >= 0 ? direct : 0;
-  }, [initialShowId, shows]);
+  }, [initialShowId, pages]);
 
-  return { shows, loading, error, initialIndex, reload: load };
+  return { shows, pages, loading, error, initialIndex, reload: load };
 }

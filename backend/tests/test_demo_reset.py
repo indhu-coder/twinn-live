@@ -198,12 +198,26 @@ async def _seed_dirty_demo(session_factory):
 
 
 def test_demo_specs_have_images_and_descriptions():
-    assert len(DEMO_ITEM_SPECS) == 10
-    for title, price, increment, image_url, description in DEMO_ITEM_SPECS:
+    assert len(DEMO_ITEM_SPECS) == 16
+    for title, price, increment, image_url, description, category in DEMO_ITEM_SPECS:
         assert title and price > 0 and increment > 0
         assert image_url.startswith("https://")
         assert "placehold.co" not in image_url
         assert len(description) >= 60
+        assert category
+    # Every displayed category has at least three products, so
+    # category tiles and the vertical feed have next items.
+    from collections import Counter
+
+    counts = Counter(spec[5] for spec in DEMO_ITEM_SPECS)
+    for displayed in (
+        "Collectibles",
+        "Sneakers",
+        "Watches",
+        "Fashion",
+        "Electronics",
+    ):
+        assert counts[displayed] >= 3, (displayed, counts)
     # Nike image regression: the old auto=format URL served WebP and
     # did not render on the user's machine. Pin the verified JPEG URL
     # (HTTP 200 image/jpeg, checked 2026-12-15) so a revert is caught
@@ -225,9 +239,9 @@ async def test_demo_seller_reset_refreshes_everything(session_factory):
             user={"sub": str(ids["seller"])},
             db=session,
         )
-    assert summary["items_reset"] == 10
+    assert summary["items_reset"] == 16
     assert summary["orders_deleted"] == 1
-    assert summary["bids_deleted"] == 10
+    assert summary["bids_deleted"] == 16
     assert summary["extra_items_deleted"] == 1
     assert summary["escrow_deleted"] == 1
     assert summary["captures_deleted"] == 1
@@ -286,15 +300,15 @@ async def test_demo_seller_reset_refreshes_everything(session_factory):
         again = await reset_demo_show_endpoint(
             _request(redis), user={"sub": str(ids["seller"])}, db=session
         )
-    assert again["items_reset"] == 10
+    assert again["items_reset"] == 16
     assert again["orders_deleted"] == 0
     assert again["redis_cleared"] is True
 
-    # Buyer gallery data: ten upcoming items with descriptions.
+    # Buyer gallery data: sixteen upcoming items with descriptions.
     async with session_factory() as session:
         payload = await get_show("demo-show", db=session, request=None)
     assert payload["status"] == "scheduled"
-    assert len(payload["items"]) == 10
+    assert len(payload["items"]) == 16
     assert all(item["status"] == "draft" for item in payload["items"])
     assert all(item["description"] for item in payload["items"])
     assert all(item["winner_name"] is None for item in payload["items"])
@@ -320,7 +334,7 @@ async def test_reset_is_seller_only_but_any_seller_may_reset(session_factory):
         summary = await reset_demo_show_endpoint(
             _request(redis), user={"sub": str(ids["other_seller"])}, db=session
         )
-    assert summary["items_reset"] == 10
+    assert summary["items_reset"] == 16
     async with session_factory() as session:
         assert await session.get(Order, ids["order"]) is None
         # The other seller's own show/order/item survive untouched.

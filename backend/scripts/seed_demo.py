@@ -1,6 +1,6 @@
 """Seed / fully refresh the demo marketplace.
 
-Running this refreshes *everything* about the demo show: the ten
+Running this refreshes *everything* about the demo show: the sixteen
 items return to DRAFT with images + descriptions, and old orders,
 escrow/capture rows, bids, giveaway items and Redis auction /
 settlement records are cleared (see app.demo_reset). The same reset

@@ -1,4 +1,4 @@
-"""Winner name on sold items + 5-item demo seed.
+"""Winner name on sold items + demo seed.
 
 Sold cards previously showed only the amount ("Sold for $X") with no
 buyer, and the demo seed had only 2 items.
@@ -51,12 +51,12 @@ def test_safe_winner_name_never_returns_full_email():
     assert "@" not in safe_winner_name("", "someone@example.test")
 
 
-def test_demo_seed_has_ten_distinct_items():
-    assert len(DEMO_ITEM_SPECS) == 10
+def test_demo_seed_has_sixteen_distinct_items():
+    assert len(DEMO_ITEM_SPECS) == 16
     titles = [spec[0] for spec in DEMO_ITEM_SPECS]
     images = [spec[3] for spec in DEMO_ITEM_SPECS]
-    assert len(set(titles)) == 10
-    assert len(set(images)) == 10
+    assert len(set(titles)) == 16
+    assert len(set(images)) == 16
     assert all(image.startswith("https://") for image in images)
     assert all("placehold.co" not in image for image in images)
     assert all(spec[4] for spec in DEMO_ITEM_SPECS)  # descriptions

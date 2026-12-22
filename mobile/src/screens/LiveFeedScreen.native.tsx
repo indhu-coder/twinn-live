@@ -9,7 +9,7 @@ import { useRouter } from "expo-router";
 
 import { colors } from "../theme";
 import { useLiveFeed } from "../hooks/useLiveFeed";
-import type { ShowSummary } from "../shows";
+import type { FeedPage } from "../hooks/useLiveFeed";
 import { LiveFeedChrome, LiveFeedState } from "../components/LiveFeedChrome";
 import { LiveFeedEndCard, LiveFeedPoster } from "../components/LiveFeedPoster";
 import { LiveRoomScreen } from "./LiveRoomScreen.native";
@@ -20,10 +20,6 @@ type Props = {
   focusItemId?: string;
 };
 
-type FeedPage =
-  | { kind: "show"; show: ShowSummary }
-  | { kind: "end" };
-
 /**
  * Vertical full-page live feed (native): swipe down for the next
  * live show, full page, Reels-style (FlatList paging). Only the
@@ -33,15 +29,11 @@ type FeedPage =
  */
 export function LiveFeedScreen({ showId, focusItemId }: Props) {
   const router = useRouter();
-  const { shows, loading, error, initialIndex, reload } = useLiveFeed(showId);
+  const { shows, pages, loading, error, initialIndex, reload } = useLiveFeed(showId);
   const [pageHeight, setPageHeight] = useState(0);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const listRef = useRef<FlatList<FeedPage>>(null);
 
-  const pages: FeedPage[] = [
-    ...shows.map((show) => ({ kind: "show" as const, show })),
-    { kind: "end" as const },
-  ];
   const currentIndex = activeIndex ?? initialIndex;
   const backToProducts = () => router.replace("/home");
 
@@ -79,7 +71,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
         />
       );
     }
-    if (index === currentIndex) {
+    if (item.kind === "room" && index === currentIndex) {
       return (
         <LiveErrorBoundary label="live-feed">
         <LiveRoomScreen
@@ -99,8 +91,9 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
     return (
       <LiveFeedPoster
         show={item.show}
+        product={item.kind === "product" ? item.product : undefined}
         pageHeight={pageHeight}
-        onActivate={() => goToPage(index)}
+        onActivate={() => goToPage(item.roomIndex)}
       />
     );
   };
@@ -114,9 +107,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
         <FlatList
           ref={listRef}
           data={pages}
-          keyExtractor={(page, index) =>
-            page.kind === "show" ? page.show.show_id : `end-${index}`
-          }
+          keyExtractor={(page) => page.key}
           renderItem={renderPage}
           pagingEnabled
           nestedScrollEnabled

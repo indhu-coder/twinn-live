@@ -30,6 +30,7 @@ export type ShowSummary = {
     starting_price: string;
     status: string;
     listing_type?: string | null;
+    category?: string | null;
   }[];
   starting_price?: string | null;
   live_item?: {

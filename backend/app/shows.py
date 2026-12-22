@@ -1043,8 +1043,9 @@ def _show_summary(
                 "starting_price": str(item.starting_price),
                 "status": item.status.value,
                 "listing_type": item.listing_type,
+                "category": item.category,
             }
-            for item in items[:8]
+            for item in items[:24]
         ],
         "starting_price": (
             str(cover_item.starting_price) if cover_item else None

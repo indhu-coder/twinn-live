@@ -28,7 +28,7 @@ type Props = {
  */
 export function LiveFeedScreen({ showId, focusItemId }: Props) {
   const router = useRouter();
-  const { shows, loading, error, initialIndex, reload } = useLiveFeed(showId);
+  const { shows, pages, loading, error, initialIndex, reload } = useLiveFeed(showId);
   const [pageHeight, setPageHeight] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   // No room mounts until the initial scroll lands on the opened
@@ -37,7 +37,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
   const scrollRef = useRef<ScrollView>(null);
   const didInitialScroll = useRef(false);
 
-  const totalPages = shows.length + 1; // + end card
+  const totalPages = pages.length;
   const backToProducts = () => router.replace("/home");
 
   // Land on the opened show's page (product tile / deep link).
@@ -110,17 +110,22 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
           onScroll={onScroll}
           onMomentumScrollEnd={onScroll}
         >
-          {shows.map((show, index) => (
+          {pages.map((page, index) => (
             <View
-              key={show.show_id}
+              key={page.key}
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               style={[{ height: pageHeight, scrollSnapAlign: "start", scrollSnapStop: "normal" } as any]}
             >
-              {ready && index === activeIndex ? (
+              {page.kind === "end" ? (
+                <LiveFeedEndCard
+                  pageHeight={pageHeight}
+                  onBackToProducts={backToProducts}
+                />
+              ) : page.kind === "room" && ready && index === activeIndex ? (
                 <LiveRoomScreen
-                  showId={show.show_id}
+                  showId={page.show.show_id}
                   focusItemId={
-                    show.show_id === showId ||
+                    page.show.show_id === showId ||
                     (initialIndex === index && focusItemId)
                       ? focusItemId
                       : undefined
@@ -130,22 +135,14 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
                 />
               ) : (
                 <LiveFeedPoster
-                  show={show}
+                  show={page.show}
+                  product={page.kind === "product" ? page.product : undefined}
                   pageHeight={pageHeight}
-                  onActivate={() => goToPage(index)}
+                  onActivate={() => goToPage(page.roomIndex)}
                 />
               )}
             </View>
           ))}
-          <View
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            style={[{ height: pageHeight, scrollSnapAlign: "start", scrollSnapStop: "normal" } as any]}
-          >
-            <LiveFeedEndCard
-              pageHeight={pageHeight}
-              onBackToProducts={backToProducts}
-            />
-          </View>
         </ScrollView>
       ) : null}
       <LiveFeedChrome

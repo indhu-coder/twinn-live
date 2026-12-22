@@ -63,10 +63,13 @@ DEMO_SHOW_TITLE = "Friday Collectibles Drop"
 ADMIN_PASSWORD_ENV = "ADMIN_PASSWORD"
 ADMIN_PASSWORD_MIN_LENGTH = 10
 
-# Ten demo items so a full multi-item show can be walked through:
-# pin -> bid -> sold/unsold -> next item, ten times. Tuple shape is
-# (title, starting_price, min_increment, image_url, description);
-# the first four fields keep their historical positions. Images are
+# Sixteen demo items: every displayed category (Collectibles,
+# Sneakers, Watches, Fashion, Electronics) has at least three
+# products, so category tiles are real and the buyer vertical feed
+# has next products to scroll through full-length. Tuple shape is
+# (title, starting_price, min_increment, image_url, description,
+# category); the first four fields keep their historical positions.
+# Images are
 # stock demo photos (Unsplash-sourced) — replace them with real
 # product photos via the Seller Studio image URL when scheduling a
 # real show.
@@ -80,6 +83,7 @@ DEMO_ITEM_SPECS = (
         "Near-mint vintage trading card in a protective sleeve, sharp "
         "corners and bright colours. A classic starter piece for any "
         "collectibles shelf — card and sleeve included.",
+        "Collectibles",
     ),
     (
         "Limited Edition Figure #2",
@@ -90,6 +94,7 @@ DEMO_ITEM_SPECS = (
         "Limited-edition collectible figure with detailed paintwork "
         "and display base. Small production run, so it rarely comes "
         "up for auction — figure and base included.",
+        "Collectibles",
     ),
     (
         "Signed Baseball Glove #3",
@@ -100,6 +105,7 @@ DEMO_ITEM_SPECS = (
         "Well-kept leather baseball glove with a signed pocket and "
         "beautiful game-worn patina. Display-ready memorabilia for a "
         "sports corner — glove only, ball not included.",
+        "Collectibles",
     ),
     (
         "Retro Game Console #4",
@@ -110,6 +116,7 @@ DEMO_ITEM_SPECS = (
         "Retro game console in working order with that unmistakable "
         "80s/90s arcade feel. Perfect nostalgia piece for a game "
         "room — console as pictured.",
+        "Electronics",
     ),
     (
         "First Edition Comic #5",
@@ -120,6 +127,7 @@ DEMO_ITEM_SPECS = (
         "First-edition comic with vibrant cover art, bagged and "
         "boarded to keep it crisp. A key issue collectors look for — "
         "comic with protective bag and board included.",
+        "Collectibles",
     ),
     (
         "Nike Air Zoom Sneakers #6",
@@ -130,6 +138,7 @@ DEMO_ITEM_SPECS = (
         "Nike Air Zoom sneakers in UK 9, brand new and unworn with "
         "original box and tags. Lightweight knit upper with responsive "
         "Air cushioning — authenticity checked, ready to ship.",
+        "Sneakers",
     ),
     (
         "Luxury Chronograph Watch #7",
@@ -141,6 +150,7 @@ DEMO_ITEM_SPECS = (
         "sapphire-style glass and leather strap, serviced and keeping "
         "accurate time. A statement piece for any wrist — watch and "
         "presentation box included.",
+        "Watches",
     ),
     (
         "Designer Leather Handbag #8",
@@ -151,6 +161,7 @@ DEMO_ITEM_SPECS = (
         "Designer leather handbag in excellent condition with clean "
         "lining, sturdy handles and gold-tone hardware. Roomy enough "
         "for daily essentials — handbag with dust bag included.",
+        "Fashion",
     ),
     (
         "Wireless Noise-Cancelling Headphones #9",
@@ -162,6 +173,7 @@ DEMO_ITEM_SPECS = (
         "plush ear cushions and long battery life, tested and fully "
         "working. Great for music and calls — headphones, charging "
         "cable and carry case included.",
+        "Electronics",
     ),
     (
         "Vintage Film Camera #10",
@@ -173,6 +185,79 @@ DEMO_ITEM_SPECS = (
         "and that classic mechanical feel photographers love. A "
         "beautiful shelf piece that still shoots — camera body and "
         "strap included, film not included.",
+        "Electronics",
+    ),
+    (
+        "Adidas Ultra Boost Sneakers #11",
+        Decimal("5999.00"),
+        Decimal("250.00"),
+        "https://images.unsplash.com/photo-1600185365483-26d7a4cc7519"
+        "?fit=crop&w=800&q=80&fm=jpg",
+        "Adidas Ultra Boost sneakers in UK 8, lightly worn once "
+        "indoors with clean soles and original box. Responsive "
+        "Boost cushioning with a breathable knit upper — ready "
+        "for daily runs or street wear.",
+        "Sneakers",
+    ),
+    (
+        "Jordan Retro High Sneakers #12",
+        Decimal("8999.00"),
+        Decimal("500.00"),
+        "https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a"
+        "?fit=crop&w=800&q=80&fm=jpg",
+        "Jordan Retro High sneakers in UK 9, deadstock condition "
+        "with crisp leather, intact stitching and original box. "
+        "A collector favourite colourway that rarely stays "
+        "available for long.",
+        "Sneakers",
+    ),
+    (
+        "Minimalist Steel Watch #13",
+        Decimal("4499.00"),
+        Decimal("250.00"),
+        "https://images.unsplash.com/photo-1524805444758-089113d48a6d"
+        "?fit=crop&w=800&q=80&fm=jpg",
+        "Minimalist steel watch with a clean white dial, slim "
+        "case and mesh strap, new battery fitted and keeping "
+        "accurate time. Understated everyday piece — watch and "
+        "gift box included.",
+        "Watches",
+    ),
+    (
+        "Classic Leather Strap Watch #14",
+        Decimal("6999.00"),
+        Decimal("250.00"),
+        "https://images.unsplash.com/photo-1522312346375-d1a52e2b99b3"
+        "?fit=crop&w=800&q=80&fm=jpg",
+        "Classic dress watch with a sunburst dial, polished case "
+        "and genuine leather strap showing minimal wear. Serviced "
+        "recently and running well — watch and presentation box "
+        "included.",
+        "Watches",
+    ),
+    (
+        "Structured Tote Handbag #15",
+        Decimal("3999.00"),
+        Decimal("100.00"),
+        "https://images.unsplash.com/photo-1548036328-c9fa89d128fa"
+        "?fit=crop&w=800&q=80&fm=jpg",
+        "Structured tote handbag in excellent condition with a "
+        "clean interior, magnetic closure and detachable pouch. "
+        "Fits a laptop and daily essentials — handbag with dust "
+        "bag included.",
+        "Fashion",
+    ),
+    (
+        "Leather Biker Jacket #16",
+        Decimal("7999.00"),
+        Decimal("500.00"),
+        "https://images.unsplash.com/photo-1551028719-00167b16eac5"
+        "?fit=crop&w=800&q=80&fm=jpg",
+        "Leather biker jacket in size M, broken in beautifully "
+        "with smooth zips, quilted shoulders and a clean lining. "
+        "A timeless layer that pairs with everything — jacket "
+        "only, as pictured.",
+        "Fashion",
     ),
 )
 
@@ -469,12 +554,14 @@ async def reset_demo_database(session: AsyncSession) -> dict:
         min_increment,
         image_url,
         description,
+        category,
     ) in enumerate(DEMO_ITEM_SPECS):
         item = kept_by_title.get(title)
         if item is None:
             item = AuctionItem(show_id=show.id, title=title)
             session.add(item)
         item.description = description
+        item.category = category
         item.image_url = image_url
         item.starting_price = starting_price
         item.min_increment = min_increment

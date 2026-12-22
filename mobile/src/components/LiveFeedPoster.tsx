@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, radii, spacing } from "../theme";
 import { isShowLive } from "../shows";
 import type { ShowSummary } from "../shows";
+import type { FeedProduct } from "../hooks/useLiveFeed";
 import { Avatar } from "./Avatar";
 import { ItemImage } from "./ItemImage";
 import { LiveBottomGradient } from "./LiveRoomChrome";
@@ -16,26 +17,32 @@ import { ShopOnLogo } from "./ShopOnLogo";
  */
 export function LiveFeedPoster({
   show,
+  product,
   pageHeight,
   onActivate,
 }: {
   show: ShowSummary;
+  /** Upcoming product page in the feed; omit for the show poster. */
+  product?: FeedProduct;
   pageHeight: number;
   onActivate: () => void;
 }) {
-  const live = isShowLive(show);
+  const live = !product && isShowLive(show);
   const ended = show.status === "ended";
-  const betweenItems = !live && !ended && show.status === "live";
+  const betweenItems = !product && !live && !ended && show.status === "live";
   const coverTitle =
-    show.live_item?.title ?? show.cover_item_title ?? show.title;
-  const coverPrice = show.live_item?.starting_price ?? show.starting_price;
-  const statusLabel = live
-    ? "● LIVE NOW"
-    : ended
-      ? "ENDED"
-      : betweenItems
-        ? "UP NEXT"
-        : "UPCOMING";
+    product?.title ?? show.live_item?.title ?? show.cover_item_title ?? show.title;
+  const coverPrice =
+    product?.starting_price ?? show.live_item?.starting_price ?? show.starting_price;
+  const statusLabel = product
+    ? "UP NEXT"
+    : live
+      ? "● LIVE NOW"
+      : ended
+        ? "ENDED"
+        : betweenItems
+          ? "UP NEXT"
+          : "UPCOMING";
   return (
     // Full-length buyer feed page (2026-12-22): product image fills
     // the ENTIRE page height edge-to-edge, no panel/strip/card.
@@ -50,7 +57,7 @@ export function LiveFeedPoster({
     >
       <View style={styles.fullBleed} pointerEvents="none">
         <ItemImage
-          imageUrl={show.live_item?.image_url ?? show.cover_image_url}
+          imageUrl={product?.image_url ?? show.live_item?.image_url ?? show.cover_image_url}
           title={coverTitle}
           height={pageHeight}
           square
@@ -73,7 +80,13 @@ export function LiveFeedPoster({
       </View>
       <View style={styles.bottom} pointerEvents="none">
         <Text style={styles.productStatus}>
-          {live ? "● Live product" : betweenItems ? "Up next product" : ended ? "Show ended" : "Upcoming product"}
+{live
+            ? "● Live product"
+            : product || betweenItems
+              ? "Up next product"
+              : ended
+                ? "Show ended"
+                : "Upcoming product"}
         </Text>
         <Text numberOfLines={2} style={styles.coverTitle}>{coverTitle}</Text>
         <Text style={styles.meta}>
@@ -81,7 +94,11 @@ export function LiveFeedPoster({
           {show.item_count} {show.item_count === 1 ? "product" : "products"} in this show
         </Text>
         <Text style={styles.swipeHint}>
-          {live ? "Tap to watch live & bid · scroll for next live show ↓" : "Scroll for the next live show ↓"}
+{live
+            ? "Tap to watch live & bid · scroll for next product ↓"
+            : product
+              ? "Tap to enter the show · scroll for next product ↓"
+              : "Scroll for the next product ↓"}
         </Text>
       </View>
     </Pressable>
@@ -102,7 +119,7 @@ export function LiveFeedEndCard({
       <Text style={styles.endTitle}>No more live shows</Text>
       <Text style={styles.endText}>
         You reached the end of the live feed. Scroll up for the previous
-        show, or head back to products.
+        product, or head back to products.
       </Text>
       <Pressable
         accessibilityRole="button"

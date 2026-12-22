@@ -1792,11 +1792,11 @@ function ListingEditor({
         value={draft.image_url.startsWith("/uploads/") ? "" : draft.image_url}
         onChangeText={(image_url) => set({ image_url, image_urls: image_url ? [image_url] : [] })}
         accessibilityLabel="Listing image URL"
-        placeholder="…or paste product image link (https://...)"
+        placeholder="Image URL (optional)"
         autoCapitalize="none"
         keyboardType="url"
         placeholderTextColor={colors.muted}
-        style={styles.input}
+        style={[styles.input, styles.imageUrlInput]}
       />
       <View style={styles.row}>
         {draft.listing_type !== "giveaway" ? (
@@ -2105,6 +2105,7 @@ const styles = StyleSheet.create({
   meta: { color: colors.muted, fontSize: 11, lineHeight: 15 },
   input: { ...input, paddingVertical: 8 },
   multiline: { minHeight: 56, textAlignVertical: "top" },
+  imageUrlInput: { fontSize: 11, paddingVertical: 6, color: colors.muted },
   row: { flexDirection: "row", gap: 8 },
   rowBetween: {
     flexDirection: "row",
