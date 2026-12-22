@@ -101,7 +101,7 @@ export function LiveActionRail({
         style={({ pressed }) => [styles.shopRailButton, pressed && styles.pressed]}
       >
         <View style={styles.shopThumb}>
-          <ItemImage imageUrl={shopThumbUrl} title={shopThumbTitle} height={38} />
+          <ItemImage imageUrl={shopThumbUrl} title={shopThumbTitle} height={34} />
         </View>
         {shopCount != null && shopCount > 0 ? (
           <View style={styles.shopBadge}>
@@ -759,10 +759,12 @@ const styles = StyleSheet.create({
   estimateText: { color: "rgba(255,255,255,.72)", fontSize: 10, lineHeight: 12, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   bidEstimate: { color: colors.onYellow, fontSize: 10, lineHeight: 12, opacity: 0.75 },
   pressed: { opacity: 0.72 },
-  // Rail zone: anchored above the bottom stack (chat+composer+
-  // pinned+bid ≈ 306px max) so Shop/Wallet never cover the pinned
-  // price or Bid button; compact so its top clears the Giveaway card.
-  rail: { position: "absolute", right: 6, bottom: 314, width: 52, alignItems: "center", gap: 4, zIndex: 20 },
+  // Rail zone (2026-12-22 correction): reference proportions —
+  // starts ~42% down the page (middle-to-lower right), NOT upper.
+  // bottom:314 anchoring pushed it into the top third. Compact
+  // (~232px tall) so Shop ends above Bid; chat/pinned/composer
+  // reserve the right 58-60px column, so no collisions.
+  rail: { position: "absolute", right: 6, top: "42%", width: 52, alignItems: "center", gap: 3, zIndex: 20 },
   heartWrap: { alignItems: "center", justifyContent: "center" },
   heartLayer: {
     position: "absolute",
@@ -788,9 +790,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   heartIcon: { color: colors.heartYellow, fontSize: 20, lineHeight: 23, textShadowColor: "rgba(0,0,0,.6)", textShadowRadius: 3 },
-  railButton: { width: 52, minHeight: 34, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
+  railButton: { width: 52, minHeight: 32, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
   railButtonBoosted: { opacity: 1 },
-  railIcon: { color: colors.liveText, fontSize: 21, lineHeight: 23, fontWeight: "300", textShadowColor: "rgba(0,0,0,.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  railIcon: { color: colors.liveText, fontSize: 20, lineHeight: 22, fontWeight: "300", textShadowColor: "rgba(0,0,0,.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   railLabel: { color: colors.liveText, fontSize: 10, fontWeight: "600", lineHeight: 12, textShadowColor: "rgba(0,0,0,.9)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   railBadge: { position: "absolute", top: -2, right: 2, minWidth: 20, height: 17, borderRadius: 9, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", paddingHorizontal: 4, zIndex: 2 },
   railBadgeText: { color: "#111111", fontSize: 10, fontWeight: "800" },
@@ -893,7 +895,7 @@ const styles = StyleSheet.create({
   gradient: { position: "absolute", left: 0, right: 0, bottom: 0, height: 180, zIndex: 5 },
   gradientBand: { flex: 1, backgroundColor: "#000000" },
   shopRailButton: { width: 52, alignItems: "center", backgroundColor: "transparent", gap: 3 },
-  shopThumb: { width: 38, height: 38, borderRadius: 9, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,.85)" },
+  shopThumb: { width: 34, height: 34, borderRadius: 9, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,.85)" },
   shopBadge: { position: "absolute", top: -6, right: 0, minWidth: 22, height: 18, borderRadius: 9, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", paddingHorizontal: 5, zIndex: 2 },
   shopBadgeText: { color: "#111111", fontSize: 10, fontWeight: "800" },
   chatRow: { flexDirection: "row", alignItems: "flex-start", gap: 9, maxWidth: "100%" },

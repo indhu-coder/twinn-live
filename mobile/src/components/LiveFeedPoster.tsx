@@ -36,97 +36,55 @@ export function LiveFeedPoster({
       : betweenItems
         ? "UP NEXT"
         : "UPCOMING";
-  const products = show.products?.length
-    ? show.products
-    : (show.item_titles ?? []).map((title, i) => ({
-        item_id: `${show.show_id}-${i}`,
-        title,
-        image_url: i === 0 ? show.cover_image_url : null,
-        starting_price: i === 0 ? show.starting_price ?? "" : "",
-        status: "draft",
-        listing_type: "auction",
-      }));
   return (
-    <View style={[styles.page, { height: pageHeight }]}>
-      <ItemImage
-        imageUrl={show.live_item?.image_url ?? show.cover_image_url}
-        title={coverTitle}
-        height={pageHeight}
-      />
+    // Full-length buyer feed page (2026-12-22): product image fills
+    // the ENTIRE page height edge-to-edge, no panel/strip/card.
+    // Title/price/status are a bottom text overlay on the image.
+    // Tap anywhere activates this show; scroll up/down = next
+    // live product/show full page.
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Watch ${coverTitle}, ${statusLabel}`}
+      onPress={onActivate}
+      style={[styles.page, { height: pageHeight }]}
+    >
+      <View style={styles.fullBleed} pointerEvents="none">
+        <ItemImage
+          imageUrl={show.live_item?.image_url ?? show.cover_image_url}
+          title={coverTitle}
+          height={pageHeight}
+          square
+        />
+      </View>
       <LiveBottomGradient />
-      <View style={styles.topLeft}>
+      <View style={styles.topLeft} pointerEvents="none">
         <View style={styles.sellerRow}>
-          <Avatar
-            name={show.seller_name}
-            avatarUrl={show.seller_avatar_url}
-            size={34}
-          />
+          <Avatar name={show.seller_name} avatarUrl={show.seller_avatar_url} size={34} />
           <View style={styles.sellerInfo}>
             <Text numberOfLines={1} style={styles.sellerName}>
               {show.seller_name || "ShopOn seller"}
             </Text>
-            <Text numberOfLines={1} style={styles.showTitle}>
-              {show.title}
-            </Text>
+            <Text numberOfLines={1} style={styles.showTitle}>{show.title}</Text>
           </View>
           <View style={[styles.livePill, !live && styles.idlePill]}>
-            <Text style={[styles.livePillText, !live && styles.idlePillText]}>
-              {statusLabel}
-            </Text>
+            <Text style={[styles.livePillText, !live && styles.idlePillText]}>{statusLabel}</Text>
           </View>
         </View>
       </View>
-      <View style={styles.bottom}>
-        <View style={styles.productPanel}>
-          <Text style={styles.productStatus}>
-            {live ? "● Live product" : betweenItems ? "Up next product" : ended ? "Show ended" : "Upcoming product"}
-          </Text>
-          <Text numberOfLines={2} style={styles.coverTitle}>
-            {coverTitle}
-          </Text>
-          <Text style={styles.meta}>
-            {coverPrice
-              ? `${live ? "Bidding from" : "Starts"} ${show.currency === "INR" ? "₹" : ""}${coverPrice} · `
-              : ""}
-            {show.item_count} {show.item_count === 1 ? "product" : "products"} in this show
-          </Text>
-          {products.length > 1 ? (
-            <View style={styles.productStrip}>
-              {products.slice(0, 4).map((product) => (
-                <View key={product.item_id} style={styles.productChip}>
-                  <View style={styles.productChipThumb}>
-                    <ItemImage imageUrl={product.image_url} title={product.title} height={40} />
-                  </View>
-                  <Text numberOfLines={1} style={styles.productChipTitle}>
-                    {product.title}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.productChipMeta}>
-                    {product.status === "active"
-                      ? "● LIVE"
-                      : product.status === "sold"
-                        ? "Sold"
-                        : product.starting_price
-                          ? `${show.currency === "INR" ? "₹" : ""}${product.starting_price}`
-                          : "Upcoming"}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Watch ${show.title}`}
-          onPress={onActivate}
-          style={({ pressed }) => [styles.watchButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.watchText}>
-            {live ? "Watch live & bid" : ended ? "View show" : "Open live show"}
-          </Text>
-        </Pressable>
-        <Text style={styles.swipeHint}>Scroll for the next live show ↓</Text>
+      <View style={styles.bottom} pointerEvents="none">
+        <Text style={styles.productStatus}>
+          {live ? "● Live product" : betweenItems ? "Up next product" : ended ? "Show ended" : "Upcoming product"}
+        </Text>
+        <Text numberOfLines={2} style={styles.coverTitle}>{coverTitle}</Text>
+        <Text style={styles.meta}>
+          {coverPrice ? `${live ? "Bidding from" : "Starts"} ${show.currency === "INR" ? "₹" : ""}${coverPrice} · ` : ""}
+          {show.item_count} {show.item_count === 1 ? "product" : "products"} in this show
+        </Text>
+        <Text style={styles.swipeHint}>
+          {live ? "Tap to watch live & bid · scroll for next live show ↓" : "Scroll for the next live show ↓"}
+        </Text>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -169,8 +127,8 @@ const styles = StyleSheet.create({
   topLeft: {
     position: "absolute",
     top: spacing.md,
-    left: 56,
-    right: spacing.md,
+    left: spacing.md,
+    right: 56,
     zIndex: 20,
   },
   sellerRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -212,26 +170,16 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
   },
   idlePillText: { color: colors.liveMuted },
+  fullBleed: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   bottom: {
     position: "absolute",
     left: spacing.lg,
-    right: spacing.lg,
+    right: 76,
     bottom: spacing.xl,
-    gap: 8,
+    gap: 4,
     zIndex: 20,
   },
-  productPanel: {
-    backgroundColor: "rgba(0,0,0,0.55)",
-    borderRadius: 14,
-    padding: 12,
-    gap: 4,
-  },
   productStatus: { color: colors.heartYellow, fontSize: 11, fontWeight: "900", letterSpacing: 1 },
-  productStrip: { flexDirection: "row", gap: 8, marginTop: 6 },
-  productChip: { flex: 1, minWidth: 0, gap: 2 },
-  productChipThumb: { borderRadius: 8, overflow: "hidden" },
-  productChipTitle: { color: colors.liveText, fontSize: 10, fontWeight: "700" },
-  productChipMeta: { color: colors.heartYellow, fontSize: 10, fontWeight: "700" },
   coverTitle: {
     color: colors.liveText,
     fontSize: 17,
