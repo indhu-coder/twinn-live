@@ -1,16 +1,15 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import {
-  AudioSession,
-  LiveKitRoom,
-  VideoTrack,
-  isTrackReference,
-  registerGlobals,
-  useLocalParticipant,
-  useTracks,
-} from "@livekit/react-native";
-import { Track } from "livekit-client";
+// Order matters: registerGlobals() must run BEFORE livekit-client
+// is evaluated and before any Room is created. Static imports are
+// hoisted, so use sequential requires in this lazily-loaded module.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const livekitRN = require("@livekit/react-native") as typeof import("@livekit/react-native");
+const { AudioSession, LiveKitRoom, VideoTrack, isTrackReference, useLocalParticipant, useTracks } = livekitRN;
+livekitRN.registerGlobals();
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { Track } = require("livekit-client") as typeof import("livekit-client");
 
 import { colors, radii, spacing } from "../theme";
 import { fullErrorText } from "../livekitDiagnostics";
@@ -23,14 +22,6 @@ import { fullErrorText } from "../livekitDiagnostics";
  * on CMF Phone 1 / Android 16 for both roles, so nothing in the
  * live feed/room import graph may statically import this file.
  */
-
-let globalsRegistered = false;
-function ensureGlobals() {
-  if (globalsRegistered) return;
-  registerGlobals();
-  globalsRegistered = true;
-  console.info("[ShopOn LiveCrashGuard2] registerGlobals ok");
-}
 
 function RoomVideoView({ fallback, isHost, setupMode }: { fallback?: ReactNode; isHost: boolean; setupMode?: boolean }) {
   const tracks = useTracks([Track.Source.Camera]);
@@ -89,38 +80,41 @@ export type LiveKitStageProps = {
   token: string;
   role: "host" | "viewer";
   setupMode?: boolean;
+  micGranted?: boolean;
   fallback?: ReactNode;
   onStatus: (message: string) => void;
 };
 
-export default function LiveKitStage({ serverUrl, token, role, setupMode, fallback, onStatus }: LiveKitStageProps) {
+export default function LiveKitStage({ serverUrl, token, role, setupMode, micGranted = true, fallback, onStatus }: LiveKitStageProps) {
+  const [audioReady, setAudioReady] = useState(role !== "host");
   useEffect(() => {
+    if (role !== "host") return;
     let cancelled = false;
-    try {
-      ensureGlobals();
-    } catch (e) {
-      onStatus(`Live video could not start — showing the product. Bidding still works. ${fullErrorText(e)}`);
-      return;
-    }
-    if (role === "host") {
-      void AudioSession.startAudioSession().catch((e) =>
-        console.warn("[ShopOn LiveCrashGuard2] audio session", e),
-      );
-    }
+    void AudioSession.startAudioSession()
+      .catch((e) => console.warn("[ShopOn] audio session", e))
+      .finally(() => { if (!cancelled) setAudioReady(true); });
     return () => {
       cancelled = true;
       void AudioSession.stopAudioSession().catch(() => undefined);
-      void cancelled;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [role]);
+
+  if (!audioReady) {
+    return (
+      <View style={styles.videoFallback}>
+        {fallback}
+        <Text style={styles.fallbackText}>Starting camera…</Text>
+      </View>
+    );
+  }
 
   return (
     <LiveKitRoom
       serverUrl={serverUrl}
       token={token}
       connect
-      audio={role === "host"}
+      audio={role === "host" && micGranted}
       video={role === "host"}
       onConnected={() => onStatus("")}
       onDisconnected={() => onStatus("Live video disconnected — showing the product. Bidding still works.")}

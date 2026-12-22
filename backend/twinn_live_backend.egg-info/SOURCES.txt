@@ -12,10 +12,13 @@ app/display_names.py
 app/free_mode.py
 app/livekit.py
 app/main.py
+app/memory_redis.py
 app/models.py
 app/notifications.py
 app/payment_api.py
+app/payment_verified.py
 app/payments.py
+app/redis_client.py
 app/settlement.py
 app/settlement_state.py
 app/shows.py
@@ -30,6 +33,7 @@ tests/test_auction_concurrency.py
 tests/test_auction_ended_freeze.py
 tests/test_auth.py
 tests/test_bootstrap.py
+tests/test_chat_winner_events.py
 tests/test_demo_reset.py
 tests/test_fixed_bid_timer.py
 tests/test_free_single_service.py
@@ -38,8 +42,10 @@ tests/test_listing_camera_giveaway.py
 tests/test_live_loop_fixes.py
 tests/test_live_notifications.py
 tests/test_livekit.py
+tests/test_memory_redis.py
 tests/test_next_item_after_sold.py
 tests/test_no_winner_unsold.py
+tests/test_payment_verified_rearm.py
 tests/test_payments_demo_mode.py
 tests/test_register.py
 tests/test_seller_management.py

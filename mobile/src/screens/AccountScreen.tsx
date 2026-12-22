@@ -366,7 +366,7 @@ export function AccountScreen() {
           <Text style={styles.whitePillText}>Sign out</Text>
         </Pressable>
         <Text style={{ color: acct.muted, fontSize: 10, textAlign: "center" }}>
-          ShopOn v1.0.4
+          ShopOn v1.0.5
         </Text>
       </ScrollView>
       <InfoSheet

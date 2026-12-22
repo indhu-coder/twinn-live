@@ -1,11 +1,36 @@
-# ShopOn — apply this one (2026-12-22 v1.0.4)
+# ShopOn — apply this one (2026-12-22 v1.0.5 camera fix)
 
-Supersedes listing-strip package. Includes listing strip,
-3-per-category, rail position and full-length feed fixes.
-Account footer now reads "ShopOn v1.0.4" (no crashfix text).
-App version 1.0.4, Android versionCode 5, iOS buildNumber 5.
-APK: build after applying this package (see below).
+Supersedes v1.0.4 package. Camera crash fix attempt, evidence-based:
+1. registerGlobals() now runs at LiveKitStage module load, BEFORE
+   livekit-client is evaluated and before any Room connects
+   (previously it ran in useEffect, after LiveKitRoom connected).
+2. Added missing official Expo plugin @config-plugins/react-native-webrtc
+   10.0.0 (peer expo ^52) alongside @livekit/react-native-expo-plugin.
+   LiveKit Expo setup requires BOTH plugins.
+3. Host AudioSession is awaited before LiveKitRoom mounts; viewer
+   never stops an audio session it did not start. Mic denial now
+   publishes video-only instead of audio={true}.
+4. livekit-client pinned exact 2.26.3 (was ^2.19 floating).
+App version 1.0.5, Android versionCode 6, iOS buildNumber 6,
+footer "ShopOn v1.0.5".
 
+NOT guaranteed: if app still closes on Allow/Watch tap, it is
+native .so incompatibility (Expo SDK52/RN0.76 predates Android16
+16KB readiness; SDK53+ / preferably SDK54 upgrade is next).
+Capture logcat FATAL lines + `adb shell getconf PAGE_SIZE`.
+
+Apply: unzip over project, git status should show APPLY-THIS-ONE.md,
+mobile/app.json, mobile/package.json, mobile/package-lock.json,
+mobile/src/components/LiveKitStage.native.tsx,
+mobile/src/screens/LiveRoomScreen.native.tsx,
+mobile/src/screens/AccountScreen.tsx. No .env. Commit, push, then:
+  cd mobile
+  npm install --legacy-peer-deps
+  eas build --platform android --profile preview
+Uninstall old ShopOn, install new, footer v1.0.5, test buyer Watch
+and seller Allow camera.
+
+---
 ## Listing photos — professional horizontal strip
 Seller Studio listing editor: eight clean rectangles in ONE
 horizontal row (scrolls sideways on narrow screens). No numbers,

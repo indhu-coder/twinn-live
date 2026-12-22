@@ -19,7 +19,7 @@ import {
 import type { ComponentType } from "react";
 type LiveKitStageProps = {
   serverUrl: string; token: string; role: "host" | "viewer";
-  setupMode?: boolean; fallback?: ReactNode;
+  setupMode?: boolean; micGranted?: boolean; fallback?: ReactNode;
   onStatus: (message: string) => void;
 };
 
@@ -110,6 +110,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   // Native host publishing is opt-in on explicit tap (OS permission
   // prompt then); buyers never publish / never get asked.
   const [publishEnabled, setPublishEnabled] = useState(false);
+  const [micGranted, setMicGranted] = useState(true);
   const [liveKitRequested, setLiveKitRequested] = useState(false);
   const [Stage, setStage] = useState<ComponentType<LiveKitStageProps> | null>(null);
   const [liveKitStatus, setLiveKitStatus] = useState("");
@@ -128,6 +129,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           PermissionsAndroid.PERMISSIONS.CAMERA,
           PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
         ]);
+        setMicGranted(granted[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] === PermissionsAndroid.RESULTS.GRANTED);
         if (granted[PermissionsAndroid.PERMISSIONS.CAMERA] !== PermissionsAndroid.RESULTS.GRANTED) {
           setLiveKitStatus("Camera permission denied. Allow camera in Android Settings > Apps > ShopOn > Permissions, then retry.");
           return;
@@ -398,6 +400,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           token={room.token}
           role={room.role}
           setupMode={cameraSetupMode}
+          micGranted={micGranted}
           fallback={productFallback}
           onStatus={setLiveKitStatus}
         />
