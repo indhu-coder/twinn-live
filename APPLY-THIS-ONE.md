@@ -1,7 +1,10 @@
-# ShopOn — apply this one (2026-12-22 listing strip + 3 per category)
+# ShopOn — apply this one (2026-12-22 v1.0.4)
 
-Supersedes rail-fullfeed package. APK ON HOLD until you say ready.
-Includes rail position + full-length feed fixes from that package.
+Supersedes listing-strip package. Includes listing strip,
+3-per-category, rail position and full-length feed fixes.
+Account footer now reads "ShopOn v1.0.4" (no crashfix text).
+App version 1.0.4, Android versionCode 5, iOS buildNumber 5.
+APK: build after applying this package (see below).
 
 ## Listing photos — professional horizontal strip
 Seller Studio listing editor: eight clean rectangles in ONE
@@ -65,3 +68,28 @@ turn AUTO_SEED_DEMO back on.
    - Buyer feed: full-length product pages, scroll next items,
      tap product page enters room, bid/chat work, rail
      middle-lower right, no Winners list, no 1/2 indicator.
+
+
+## APK build (after push)
+cd D:\Twinn.live\whatnot-commercial\mobile
+npm install --legacy-peer-deps
+eas build --platform android --profile preview
+Uninstall old ShopOn, install new APK, Account footer must read ShopOn v1.0.4.
+
+## APK crash preflight (audited 2026-12-22)
+- No static LiveKit/WebRTC import in feed/room entry: only
+  LiveKitStage.native.tsx imports @livekit/react-native.
+- LiveKitStage loads lazily via require() inside try/catch only
+  on seller Allow camera / buyer Watch seller video tap;
+  load failure shows fallback, bidding/chat continue.
+- LiveErrorBoundary wraps feed and room.
+- Exact pins: @livekit/react-native 2.12.0, expo-plugin 1.1.0,
+  @livekit/react-native-webrtc 144.1.2. Do not upgrade webrtc
+  to 144.2+ with this LiveKit version.
+- Permissions: CAMERA, RECORD_AUDIO, READ_MEDIA_IMAGES only.
+- Clean npm ci + Expo web export verified; bundle contains
+  "ShopOn v1.0.4", zero crashfix strings.
+Honest limit: native crash cannot be guaranteed from here.
+Install test on phone is required: buyer product tap opens room,
+seller Go Live entry opens, then Watch/Allow camera taps.
+If it closes on camera tap, send exact tap + logcat FATAL lines.
