@@ -86,7 +86,24 @@ function errorName(reason: unknown): string {
     : "";
 }
 
+/** iPhone/iPad Safari is the only iOS browser engine with full
+ * getUserMedia; in-app webviews (WhatsApp/Instagram/Facebook) often
+ * block camera entirely. Detect so the message can say so. */
+function iosBrowserHint(): string | null {
+  if (typeof navigator === "undefined") return null;
+  const ua = navigator.userAgent;
+  const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!isIOS) return null;
+  const inApp = /FBAN|FBAV|Instagram|WhatsApp|Line\/|Twitter/.test(ua);
+  const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+  if (inApp) return "Camera is blocked inside this app's built-in browser on iPhone. Tap the share/menu button, open this link in Safari, then allow camera there.";
+  if (!isSafari) return "On iPhone, camera works best in Safari. Open this link in Safari, then allow camera when asked.";
+  return null;
+}
+
 function friendlyCameraError(reason: unknown): string {
+  const hint = iosBrowserHint();
+  if (hint) return hint;
   const name = errorName(reason);
   if (name === "NotAllowedError" || name === "SecurityError") {
     return "Camera/microphone permission was denied. Click the camera icon in the browser address bar, allow access for this site, then tap Allow camera & go live again.";
@@ -168,8 +185,11 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     const element = videoRef.current;
     const track = localVideoTrack();
     if (element && track) {
-      track.attach(element);
       element.muted = true;
+      element.playsInline = true;
+      element.setAttribute("playsinline", "");
+      element.setAttribute("webkit-playsinline", "");
+      track.attach(element);
       void element.play().catch(() => undefined);
     }
   }, []);
@@ -178,8 +198,11 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     const element = videoRef.current;
     const track = remoteVideoTrackRef.current;
     if (element && track) {
-      track.attach(element);
       element.muted = true;
+      element.playsInline = true;
+      element.setAttribute("playsinline", "");
+      element.setAttribute("webkit-playsinline", "");
+      track.attach(element);
       void element.play().catch(() => undefined);
     }
   }, []);
@@ -274,7 +297,14 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       );
     }
     setDiagnostics(roomToken.diagnostics.summary);
-    const room = new Room({ adaptiveStream: true, dynacast: true });
+    const room = new Room({
+      adaptiveStream: false,
+      dynacast: true,
+      // H.264: iPhone Safari cannot reliably decode the VP8 default,
+      // so buyers on iOS saw a black/product stage. H.264 decodes
+      // everywhere (Chrome/Android/iOS).
+      publishDefaults: { videoCodec: "h264", simulcast: true },
+    });
     room.on(RoomEvent.Disconnected, () => {
       if (!mountedRef.current) return;
       setHostState((current) => (current === "live" ? "preview" : current));
@@ -435,7 +465,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       return;
     }
     let cancelled = false;
-    const room = new Room({ adaptiveStream: true, dynacast: true });
+    const room = new Room({ adaptiveStream: false, dynacast: false });
     roomRef.current = room;
 
     const showRemoteVideo = (track: RemoteTrack) => {
@@ -555,7 +585,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         if (!cancelled) {
           console.warn("[ShopOn LiveKit] buyer video failed", fullErrorText(reason));
           setViewerFailed(true);
-          setViewerStatus("");
+          setViewerStatus(`Seller video could not connect. ${fullErrorText(reason)}`);
         }
       }
     })();
@@ -622,7 +652,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
   const audioElement = createElement("audio", {
     ref: audioRef,
     autoPlay: true,
-    style: { display: "none" },
+    style: { position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" },
   });
 
   return (
@@ -803,9 +833,13 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
            when action is needed (unmute / reconnect / camera off). */
         <View style={styles.buyerChipWrap} pointerEvents="box-none">
           {viewerFailed && !hasRemoteVideo ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => { setViewerFailed(false); setViewerRetry((n) => n + 1); }} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
-              <Text style={styles.compactStartText}>Reconnect video</Text>
-            </Pressable>
+            <View style={styles.buyerChip}>
+              {viewerStatus ? <Text selectable style={styles.buyerChipText}>{viewerStatus}</Text> : null}
+              {diagnostics ? <Text selectable style={styles.diagnosticText}>{diagnostics}</Text> : null}
+              <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => { setViewerFailed(false); setViewerRetry((n) => n + 1); }} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
+                <Text style={styles.compactStartText}>Reconnect video</Text>
+              </Pressable>
+            </View>
           ) : null}
           {audioBlocked && showUnmute ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Unmute seller audio" onPress={() => { setShowUnmute(false); void unmuteAudio(); }} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>

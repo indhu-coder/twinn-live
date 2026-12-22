@@ -11,7 +11,7 @@
   publish = "mobile/dist"
 
 [build.environment]
-  NODE_VERSION = "20"
+  NODE_VERSION = "22"
   # EXPO_PUBLIC_API_URL and EXPO_PUBLIC_WS_URL are NOT set here.
   # Set them in Netlify UI: Site configuration -> Environment variables,
   # pointing at the hosted backend, e.g.

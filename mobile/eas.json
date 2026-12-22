@@ -10,7 +10,7 @@
                 "EXPO_PUBLIC_API_URL": "http://10.0.2.2:8000",
                 "EXPO_PUBLIC_WS_URL": "ws://10.0.2.2:8000"
             },
-            "node": "20.18.0"
+            "node": "22.14.0"
         },
         "preview": {
             "android": {
@@ -21,7 +21,7 @@
                 "EXPO_PUBLIC_API_URL": "https://twinn-live-api-production-f2d13016.up.railway.app",
                 "EXPO_PUBLIC_WS_URL": "wss://twinn-live-api-production-f2d13016.up.railway.app"
             },
-            "node": "20.18.0"
+            "node": "22.14.0"
         },
         "production": {
             "android": {
@@ -33,7 +33,7 @@
                 "EXPO_PUBLIC_API_URL": "https://twinn-live-api-production-f2d13016.up.railway.app",
                 "EXPO_PUBLIC_WS_URL": "wss://twinn-live-api-production-f2d13016.up.railway.app"
             },
-            "node": "20.18.0"
+            "node": "22.14.0"
         }
     },
     "cli": {

@@ -1,120 +1,55 @@
-# ShopOn — apply this one (2026-12-22 v1.0.5 camera fix)
+# ShopOn v1.0.6 — Expo SDK 54 upgrade + iOS Safari camera fixes
 
-Supersedes v1.0.4 package. Camera crash fix attempt, evidence-based:
-1. registerGlobals() now runs at LiveKitStage module load, BEFORE
-   livekit-client is evaluated and before any Room connects
-   (previously it ran in useEffect, after LiveKitRoom connected).
-2. Added missing official Expo plugin @config-plugins/react-native-webrtc
-   10.0.0 (peer expo ^52) alongside @livekit/react-native-expo-plugin.
-   LiveKit Expo setup requires BOTH plugins.
-3. Host AudioSession is awaited before LiveKitRoom mounts; viewer
-   never stops an audio session it did not start. Mic denial now
-   publishes video-only instead of audio={true}.
-4. livekit-client pinned exact 2.26.3 (was ^2.19 floating).
-App version 1.0.5, Android versionCode 6, iOS buildNumber 6,
-footer "ShopOn v1.0.5".
+Supersedes v1.0.5 package. Unzip over D:\Twinn.live\whatnot-commercial, replace all.
 
-NOT guaranteed: if app still closes on Allow/Watch tap, it is
-native .so incompatibility (Expo SDK52/RN0.76 predates Android16
-16KB readiness; SDK53+ / preferably SDK54 upgrade is next).
-Capture logcat FATAL lines + `adb shell getconf PAGE_SIZE`.
+## Why
+APK camera still closed the app on CMF Phone 1 / Android 16 (Expo SDK 52 / RN 0.76
+predates Android 16 + 16 KB page readiness). Netlify link worked on desktop browser
+but not iPhone.
 
-Apply: unzip over project, git status should show APPLY-THIS-ONE.md,
-mobile/app.json, mobile/package.json, mobile/package-lock.json,
-mobile/src/components/LiveKitStage.native.tsx,
-mobile/src/screens/LiveRoomScreen.native.tsx,
-mobile/src/screens/AccountScreen.tsx. No .env. Commit, push, then:
-  cd mobile
+## Changes
+- Expo SDK 52 -> 54, React Native 0.76.9 -> 0.81.5, React 18.3.1 -> 19.1.0,
+  expo-router 4 -> 6, reanimated 3 -> 4.1 + react-native-worklets, gesture-handler
+  2.28, screens 4.16, safe-area 5.6, image-picker 17, constants 18, linking 8,
+  react-native-web 0.21, TypeScript 5.9. New Architecture explicitly on.
+- LiveKit trio unchanged coherent: @livekit/react-native 2.12.0, expo-plugin 1.1.0,
+  webrtc 144.1.2, livekit-client 2.26.3. @config-plugins/react-native-webrtc
+  10.0.0 -> 13.0.0 (the SDK 54-matching version).
+- EAS/Netlify Node 20.18/20 -> 22 (SDK 54 needs Node >= 20.19.4).
+- Version 1.0.6, Android versionCode 7, iOS buildNumber 7, footer "ShopOn v1.0.6".
+- iOS Safari web camera: publish H.264 instead of VP8 default (Safari decode),
+  adaptiveStream off (hidden video element kept the track paused on iOS),
+  playsinline/webkit-playsinline attributes set on attach, audio element no
+  longer display:none, buyer failure now shows error + diagnostics + Reconnect,
+  in-app-browser (WhatsApp/Instagram) camera-blocked message tells user to
+  open in Safari.
+
+## IMPORTANT Netlify iPhone step (separate from code)
+twinn-live.netlify.app still returns 401 Private from outside. Desktop works
+because that browser is logged into Netlify; iPhone is not. Fix:
+Netlify project -> Project configuration -> General -> Visitor access ->
+Project visibility -> Public. Then Deploys -> Clear cache and deploy.
+iPhone: open link in Safari (not WhatsApp/Instagram built-in browser),
+allow camera for seller; buyer needs no camera permission.
+
+## Apply / build
+git status should show exactly these modified files, no .env:
+APPLY-THIS-ONE.md, netlify.toml, mobile/app.json, mobile/eas.json,
+mobile/package.json, mobile/package-lock.json, mobile/tsconfig.json,
+mobile/src/components/LiveCamera.web.tsx, mobile/src/screens/AccountScreen.tsx
+Commit, push. Railway unchanged (backend untouched). Netlify redeploys web.
+APK:
+  cd D:\Twinn.live\whatnot-commercial\mobile
   npm install --legacy-peer-deps
   eas build --platform android --profile preview
-Uninstall old ShopOn, install new, footer v1.0.5, test buyer Watch
-and seller Allow camera.
+Uninstall old ShopOn, install new, footer must read ShopOn v1.0.6.
+Test order: buyer product tap -> room/bid/chat -> Watch seller video;
+seller Go Live -> Allow camera -> Live to buyers; mobile data Wi-Fi off.
 
----
-## Listing photos — professional horizontal strip
-Seller Studio listing editor: eight clean rectangles in ONE
-horizontal row (scrolls sideways on narrow screens). No numbers,
-no + signs, no "Next" label, no camera emoji inside the slots —
-empty slots are plain subtle rectangles. Capture/upload fills the
-next empty slot in order. Tap a photo to set it as cover (thin
-black border + small "Cover" label at the bottom of that photo
-only, no cover button below). Replace/Remove are discreet text
-actions under the strip for the selected cover photo. Buttons:
-black "Take photo", outlined "Upload". Image URL field is now a
-subtle optional input.
-
-## Three products per category + feed next items
-Demo catalogue expanded 10 -> 16 products. Every displayed
-category has at least three: Collectibles 4, Sneakers 3,
-Watches 3, Fashion 3, Electronics 3 (new: Adidas Ultra Boost,
-Jordan Retro High, Minimalist Steel Watch, Classic Leather
-Strap Watch, Structured Tote Handbag, Leather Biker Jacket —
-images verified HTTP 200 JPEG 2026-12-22). Each demo item now
-stores its category explicitly.
-Vertical feed: room page first (live/upcoming order preserved),
-then full-length pages for the upcoming products in queue order,
-so buyer scrolls next product full page. Tap a product page to
-enter that show's room and bid. Sold/ended items get no page.
-
-## IMPORTANT after deploy — reset demo once
-Hosted AUTO_SEED_DEMO is false, so the new products do NOT appear
-by themselves. After Railway deploy succeeds: log in as Demo
-Seller -> Seller Studio -> Reset demo show (once). That loads
-all 16 products with categories. No migration needed, do not
-turn AUTO_SEED_DEMO back on.
-
-## Apply
-1. Unzip over D:\Twinn.live\whatnot-commercial (overwrite).
-2. git status should show these modified files, no .env
-   (junk deletions / your .gitignore edit may also appear if not
-   yet committed — commit those too, never commit dump.rdb or
-   celerybeat-schedule files themselves):
-   .gitignore
-   APPLY-THIS-ONE.md
-   backend/app/demo_reset.py
-   backend/app/shows.py
-   backend/scripts/seed_demo.py
-   backend/tests/test_demo_reset.py
-   backend/tests/test_winner_name_and_demo_seed.py
-   mobile/src/components/ListingPhotoCapture.tsx
-   mobile/src/components/LiveFeedPoster.tsx
-   mobile/src/components/LiveRoomChrome.tsx
-   mobile/src/hooks/useLiveFeed.ts
-   mobile/src/screens/LiveFeedScreen.native.tsx
-   mobile/src/screens/LiveFeedScreen.web.tsx
-   mobile/src/screens/SellerStudioScreen.tsx
-   mobile/src/shows.ts
-3. git add -A, confirm no .env and no dump/celerybeat files in
-   the staged list, commit, push. Railway Success.
-4. Reset demo show once (above), then browser verify:
-   - Seller Studio listing: horizontal photo strip, no numbers/
-     signs, capture fills next slot, tap cover, Replace/Remove.
-   - Home/Categories: each category shows 3+ products.
-   - Buyer feed: full-length product pages, scroll next items,
-     tap product page enters room, bid/chat work, rail
-     middle-lower right, no Winners list, no 1/2 indicator.
-
-
-## APK build (after push)
-cd D:\Twinn.live\whatnot-commercial\mobile
-npm install --legacy-peer-deps
-eas build --platform android --profile preview
-Uninstall old ShopOn, install new APK, Account footer must read ShopOn v1.0.4.
-
-## APK crash preflight (audited 2026-12-22)
-- No static LiveKit/WebRTC import in feed/room entry: only
-  LiveKitStage.native.tsx imports @livekit/react-native.
-- LiveKitStage loads lazily via require() inside try/catch only
-  on seller Allow camera / buyer Watch seller video tap;
-  load failure shows fallback, bidding/chat continue.
-- LiveErrorBoundary wraps feed and room.
-- Exact pins: @livekit/react-native 2.12.0, expo-plugin 1.1.0,
-  @livekit/react-native-webrtc 144.1.2. Do not upgrade webrtc
-  to 144.2+ with this LiveKit version.
-- Permissions: CAMERA, RECORD_AUDIO, READ_MEDIA_IMAGES only.
-- Clean npm ci + Expo web export verified; bundle contains
-  "ShopOn v1.0.4", zero crashfix strings.
-Honest limit: native crash cannot be guaranteed from here.
-Install test on phone is required: buyer product tap opens room,
-seller Go Live entry opens, then Watch/Allow camera taps.
-If it closes on camera tap, send exact tap + logcat FATAL lines.
+## Honest limits
+Verified remotely: clean install, tsc (only pre-existing LiveFeedScreen
+platform-module error), Expo web export, Android prebuild config generation.
+Native camera crash cannot be verified from here. If v1.0.6 still closes on
+camera tap, capture: exact tap, adb shell getconf PAGE_SIZE, and
+adb logcat FATAL/SIGSEGV lines. Next step then is LiveKit 3.x / webrtc 150
+trio upgrade together (never webrtc alone).
