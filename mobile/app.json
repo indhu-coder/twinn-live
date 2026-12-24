@@ -2,7 +2,7 @@
   "expo": {
     "name": "ShopOn",
     "slug": "twinn-live",
-    "version": "1.0.10",
+    "version": "1.0.11",
     "scheme": "twinn-live",
     "userInterfaceStyle": "light",
     "splash": {
@@ -34,11 +34,11 @@
         "NSPhotoLibraryUsageDescription": "Allow ShopOn to choose listing photos."
       },
       "bundleIdentifier": "live.twinn.app",
-      "buildNumber": "11"
+      "buildNumber": "12"
     },
     "android": {
       "package": "live.twinn.app",
-      "versionCode": 11,
+      "versionCode": 12,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

@@ -11,7 +11,8 @@ import type {
 
 import { getApiBaseUrl } from "../api";
 import {
-  fullErrorText,
+  friendlyLiveVideoError,
+  isIntentionalMediaStop,
   liveKitDiagnostics,
   type LiveKitDiagnostics,
 } from "../livekitDiagnostics";
@@ -60,10 +61,8 @@ async function fetchRoomToken(showId: string, authToken: string): Promise<RoomTo
     | (RoomToken & { detail?: string })
     | null;
   if (!response.ok || !body?.token || !body.server_url) {
-    throw new Error(
-      `${body?.detail ?? "Could not get a live-room token."} ` +
-        `(token endpoint: ${apiBaseUrl}/api/shows/${showId}/token, HTTP ${response.status})`,
-    );
+    console.warn("[ShopOn LiveKit] token request failed", response.status, body?.detail);
+    throw new Error(body?.detail ?? "Could not join the live room. Please try again.");
   }
   const diagnostics = liveKitDiagnostics({
     apiBaseUrl,
@@ -165,8 +164,6 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
   const [viewerRetry, setViewerRetry] = useState(0);
   const [viewerFailed, setViewerFailed] = useState(false);
   const [showUnmute, setShowUnmute] = useState(false);
-  const [diagnostics, setDiagnostics] = useState("");
-  const [copied, setCopied] = useState(false);
 
   const roomRef = useRef<Room | null>(null);
   const localTracksRef = useRef<LocalTrack[]>([]);
@@ -175,6 +172,8 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
   const remoteVideoTrackRef = useRef<RemoteTrack | null>(null);
   const remoteAudioTrackRef = useRef<RemoteTrack | null>(null);
   const mountedRef = useRef(true);
+  const intentionalStopRef = useRef(false);
+  const toggleBusyRef = useRef(false);
 
   const localVideoTrack = () =>
     localTracksRef.current.find((track) => track.kind === Track.Kind.Video);
@@ -296,7 +295,6 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         "This account is not the host of this show, so it cannot publish camera. Log in as the seller who owns the show.",
       );
     }
-    setDiagnostics(roomToken.diagnostics.summary);
     const room = new Room({
       adaptiveStream: false,
       dynacast: true,
@@ -306,10 +304,10 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       publishDefaults: { videoCodec: "h264", simulcast: true },
     });
     room.on(RoomEvent.Disconnected, () => {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || intentionalStopRef.current) return;
       setHostState((current) => (current === "live" ? "preview" : current));
       setStatus(
-        "Disconnected from the live room — preview only, buyers can't see you. Tap Go live with camera to reconnect.",
+        "Disconnected from the live room — buyers see the product. Tap Go live with camera to reconnect.",
       );
     });
     room.on(RoomEvent.Reconnecting, () => {
@@ -318,14 +316,20 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     room.on(RoomEvent.Reconnected, () => {
       if (!mountedRef.current) return;
       setHostState("live");
-      setStatus("● Live to buyers — reconnected, camera publishing.");
+      setCamOn(room.localParticipant.isCameraEnabled);
+      setMicOn(room.localParticipant.isMicrophoneEnabled);
+      setStatus(
+        room.localParticipant.isCameraEnabled
+          ? "● Live to buyers — reconnected, camera publishing."
+          : "Reconnected — camera is off, buyers see the product.",
+      );
     });
     await withTimeout(
       room.connect(roomToken.server_url, roomToken.token, {
         autoSubscribe: true,
       }),
       12000,
-      `LiveKit connect timed out. Diagnostics: ${roomToken.diagnostics.summary}`,
+      "Live video connection timed out.",
     );
     roomRef.current = room;
     for (const track of tracks) {
@@ -392,37 +396,88 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
       if (room) void room.disconnect().catch(() => undefined);
       const hasPreview = localTracksRef.current.length > 0;
       setHostState(hasPreview ? "preview" : "error");
-      setStatus(
-        hasPreview
-          ? `Preview only — buyers can't see you yet. ${fullErrorText(reason)}`
-          : friendlyCameraError(reason),
-      );
+      if (isIntentionalMediaStop(reason)) {
+        setHostState(hasPreview ? "preview" : "off");
+        setStatus("Camera off — buyers see the product.");
+      } else {
+        console.warn("[ShopOn LiveKit] host publish failed", reason);
+        setStatus(
+          hasPreview
+            ? `Preview only — buyers can't see you yet. ${friendlyLiveVideoError(reason)}`
+            : friendlyCameraError(reason),
+        );
+      }
       attachLocalPreview();
     }
   };
 
   const toggleMic = async () => {
-    const track = localAudioTrack();
-    if (!track) return;
-    if (micOn) await track.mute();
-    else await track.unmute();
-    setMicOn(!micOn);
+    if (toggleBusyRef.current) return;
+    toggleBusyRef.current = true;
+    const next = !micOn;
+    try {
+      const room = roomRef.current;
+      if (room && hostState === "live") {
+        await room.localParticipant.setMicrophoneEnabled(next);
+        if (mountedRef.current) setMicOn(room.localParticipant.isMicrophoneEnabled);
+      } else {
+        const track = localAudioTrack();
+        if (!track) return;
+        if (next) await track.unmute(); else await track.mute();
+        if (mountedRef.current) setMicOn(next);
+      }
+      if (mountedRef.current && hostState === "live") {
+        setStatus(next
+          ? (camOn ? "● Live to buyers — camera and microphone publishing." : "● Live audio to buyers — camera off, buyers see the product.")
+          : (camOn ? "● Live to buyers — camera publishing, microphone muted." : "Connected — camera and microphone off, buyers see the product."));
+      }
+    } catch (reason) {
+      if (!isIntentionalMediaStop(reason)) {
+        console.warn("[ShopOn LiveKit] mic toggle failed", reason);
+        if (mountedRef.current) setStatus("Microphone could not switch. Try again.");
+      }
+    } finally { toggleBusyRef.current = false; }
   };
 
   const toggleCam = async () => {
-    const track = localVideoTrack();
-    if (!track) return;
-    if (camOn) await track.mute();
-    else await track.unmute();
-    setCamOn(!camOn);
-    if (hostState === "live") {
-      setStatus(
-        camOn
-          ? "Camera paused — buyers see the product. Tap Camera on to resume."
-          : "● Live to buyers — camera publishing.",
-      );
-    }
-    if (!camOn) setTimeout(attachLocalPreview, 0);
+    if (toggleBusyRef.current) return;
+    toggleBusyRef.current = true;
+    const next = !camOn;
+    try {
+      const room = roomRef.current;
+      if (room && hostState === "live") {
+        // setCameraEnabled cleanly unpublishes/republishes only the
+        // camera; mic publication is untouched and independent.
+        await room.localParticipant.setCameraEnabled(next);
+        if (mountedRef.current) setCamOn(room.localParticipant.isCameraEnabled);
+      } else {
+        const track = localVideoTrack();
+        if (!track) return;
+        if (next) await track.unmute(); else await track.mute();
+        if (mountedRef.current) setCamOn(next);
+      }
+      if (mountedRef.current && hostState === "live") {
+        setStatus(next
+          ? "● Live to buyers — camera publishing."
+          : micOn
+            ? "Camera off — buyers see the product, microphone still live. Tap Camera on to resume."
+            : "Camera off — buyers see the product. Tap Camera on to resume.");
+      }
+      if (next) setTimeout(attachLocalPreview, 0);
+    } catch (reason) {
+      // Turning camera off during a pending publication rejects
+      // with "Cancelled publication by calling unpublish" — that
+      // is the intentional off succeeding, never an error toast.
+      if (isIntentionalMediaStop(reason)) {
+        if (mountedRef.current) {
+          setCamOn(false);
+          if (hostState === "live") setStatus("Camera off — buyers see the product. Tap Camera on to resume.");
+        }
+      } else {
+        console.warn("[ShopOn LiveKit] camera toggle failed", reason);
+        if (mountedRef.current) setStatus("Camera could not switch. Try again.");
+      }
+    } finally { toggleBusyRef.current = false; }
   };
 
   const switchCamera = async () => {
@@ -451,10 +506,12 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
   };
 
   const stopCamera = async () => {
-    await stopEverything();
+    intentionalStopRef.current = true;
+    try { await stopEverything(); } finally { intentionalStopRef.current = false; }
     setHostState("off");
     setMode("product");
-    setStatus("Camera off — buyers see the product image.");
+    setCamOn(false); setMicOn(false);
+    setStatus("Camera off — buyers see the product.");
   };
 
   // Buyer viewer connection: subscribe-only, no device request, ever.
@@ -552,13 +609,12 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     void (async () => {
       try {
         const roomToken = await fetchRoomToken(showId, authToken);
-        if (!cancelled) setDiagnostics(roomToken.diagnostics.summary);
         await withTimeout(
           room.connect(roomToken.server_url, roomToken.token, {
             autoSubscribe: true,
           }),
           12000,
-          `LiveKit connect timed out. Diagnostics: ${roomToken.diagnostics.summary}`,
+          "Live video connection timed out.",
         );
         if (cancelled) return;
         // Tracks already publishing when we joined.
@@ -583,9 +639,10 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
         }
       } catch (reason) {
         if (!cancelled) {
-          console.warn("[ShopOn LiveKit] buyer video failed", fullErrorText(reason));
+          if (isIntentionalMediaStop(reason)) return;
+          console.warn("[ShopOn LiveKit] buyer video failed", reason);
           setViewerFailed(true);
-          setViewerStatus(`Seller video could not connect. ${fullErrorText(reason)}`);
+          setViewerStatus(friendlyLiveVideoError(reason));
         }
       }
     })();
@@ -622,16 +679,6 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
     isHost && mode === "camera" && hostState !== "off" && hostState !== "starting";
   const showVideo = isHost ? showHostVideo : hasRemoteVideo;
   const busy = hostState === "starting" || hostState === "connecting";
-
-  const copyDiagnostics = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard can be blocked; the text is selectable as fallback.
-    }
-  };
 
   const videoElement = createElement("video", {
     ref: videoRef,
@@ -695,17 +742,15 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
             </>
           )}
           {hostState === "live" && camOn ? (
-            <Text style={styles.compactLive}>● Live</Text>
+            <Text style={styles.compactLive}>● Live to buyers</Text>
+          ) : hostState === "live" && micOn ? (
+            <Text style={styles.compactLive}>● Live audio · camera off</Text>
+          ) : hostState === "live" ? (
+            <Text style={styles.compactStatus}>Camera off</Text>
           ) : busy ? (
             <Text style={styles.compactStatus}>{hostState === "starting" ? "Permission…" : "Publishing…"}</Text>
           ) : status && (hostState === "error" || hostState === "preview") ? (
-            <View style={styles.diagnosticBox}>
-              <Text selectable accessibilityRole="alert" style={styles.compactStatus}>{status}</Text>
-              {diagnostics ? <Text selectable style={styles.diagnosticText}>{diagnostics}</Text> : null}
-              <Pressable accessibilityRole="button" accessibilityLabel="Copy LiveKit diagnostics" onPress={() => void copyDiagnostics(`${status}\n${diagnostics}`)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
-                <Text style={styles.copyButtonText}>{copied ? "Copied" : "Copy diagnostics"}</Text>
-              </Pressable>
-            </View>
+            <Text selectable accessibilityRole="alert" style={styles.compactStatus}>{status}</Text>
           ) : null}
         </View>
       ) : isHost ? (
@@ -755,15 +800,6 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
               ? "Buyers see the product image. One tap below asks camera permission and publishes to buyers."
               : status}
           </Text>
-
-          {diagnostics && hostState !== "live" ? (
-            <View style={styles.diagnosticBox}>
-              <Text selectable style={styles.diagnosticText}>{diagnostics}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Copy LiveKit diagnostics" onPress={() => void copyDiagnostics(`${status}\n${diagnostics}`)} style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}>
-                <Text style={styles.copyButtonText}>{copied ? "Copied" : "Copy diagnostics"}</Text>
-              </Pressable>
-            </View>
-          ) : null}
 
           <View style={styles.controls}>
             {hostState !== "live" && !busy ? (
@@ -835,7 +871,6 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
           {viewerFailed && !hasRemoteVideo ? (
             <View style={styles.buyerChip}>
               {viewerStatus ? <Text selectable style={styles.buyerChipText}>{viewerStatus}</Text> : null}
-              {diagnostics ? <Text selectable style={styles.diagnosticText}>{diagnostics}</Text> : null}
               <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => { setViewerFailed(false); setViewerRetry((n) => n + 1); }} style={({ pressed }) => [styles.compactStart, pressed && styles.pressed]}>
                 <Text style={styles.compactStartText}>Reconnect video</Text>
               </Pressable>
@@ -902,11 +937,6 @@ const styles = themedStyles(() => StyleSheet.create({
   compactLive: { color: "#4ade80", fontWeight: "700", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   compactStatus: { color: colors.liveText, fontWeight: "700", fontSize: 11, lineHeight: 15, maxWidth: 320, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 3 },
   buyerChipWrap: { position: "absolute", top: 204, left: spacing.md, right: 76, zIndex: 30 },
-  diagnosticBox: { gap: 4, maxWidth: 320 },
-  diagnosticText: { color: "#fde68a", fontWeight: "600", fontSize: 10, lineHeight: 14, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 3 },
-  diagnosticActions: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  copyButton: { minHeight: 32, borderRadius: radii.pill, backgroundColor: colors.yellow, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
-  copyButtonText: { color: colors.onYellow, fontWeight: "700", fontSize: 10 },
   buyerChip: {
     borderRadius: radii.md,
     backgroundColor: "rgba(8,8,10,.78)",

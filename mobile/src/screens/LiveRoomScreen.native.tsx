@@ -28,7 +28,6 @@ import { useAuth } from "../auth";
 import { useCurrency } from "../currency";
 import { colors, radii, spacing, themedStyles } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
-import { fullErrorText, liveKitDiagnostics } from "../livekitDiagnostics";
 import { useRouter } from "expo-router";
 import {
   FollowPill,
@@ -114,7 +113,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const [liveKitRequested, setLiveKitRequested] = useState(false);
   const [Stage, setStage] = useState<ComponentType<LiveKitStageProps> | null>(null);
   const [liveKitStatus, setLiveKitStatus] = useState("");
-  const [liveKitDiagnosticsText, setLiveKitDiagnosticsText] = useState("");
   const [tokenRetry, setTokenRetry] = useState(0);
   const [giveawayBusy, setGiveawayBusy] = useState(false);
   const [buyNowBusyId, setBuyNowBusyId] = useState<string | null>(null);
@@ -144,7 +142,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       setLiveKitRequested(true);
     } catch (e) {
       console.error("[ShopOn LiveCrashGuard2] livekit load failed", e);
-      setLiveKitStatus(`Live video could not start — showing the product. Bidding still works. ${e instanceof Error ? e.message : String(e)}`);
+      setLiveKitStatus("Live video could not start — showing the product. Bidding still works.");
     }
   };
   const allowCamera = () => void requestLiveKit(true);
@@ -192,22 +190,11 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           const body = (await response.json().catch(() => null)) as
             | { detail?: string }
             | null;
-          throw new Error(
-            `${body?.detail ?? "Unable to join live room."} ` +
-              `(token endpoint: ${baseUrl}/api/shows/${show.show_id}/token, HTTP ${response.status})`,
-          );
+          console.warn("[ShopOn LiveKit] token request failed", response.status);
+          throw new Error(body?.detail ?? "Unable to join live room. Please try again.");
         }
         const value = (await response.json()) as RoomTokenResponse;
         if (!controller.signal.aborted) {
-          const diagnostics = liveKitDiagnostics({
-            apiBaseUrl: baseUrl,
-            serverUrl: value.server_url,
-            token: value.token,
-            role: value.role,
-            room: value.room,
-          });
-          console.info("[ShopOn LiveKit]", diagnostics.summary);
-          setLiveKitDiagnosticsText(diagnostics.summary);
           setRoom(value);
         }
       })

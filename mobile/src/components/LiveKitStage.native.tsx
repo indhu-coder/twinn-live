@@ -12,7 +12,7 @@ livekitRN.registerGlobals();
 const { Track } = require("livekit-client") as typeof import("livekit-client");
 
 import { colors, radii, spacing, themedStyles } from "../theme";
-import { fullErrorText } from "../livekitDiagnostics";
+import { friendlyLiveVideoError, isIntentionalMediaStop } from "../livekitDiagnostics";
 
 /**
  * Native LiveKit stage. This module is ONLY loaded via dynamic
@@ -25,7 +25,11 @@ import { fullErrorText } from "../livekitDiagnostics";
 
 function RoomVideoView({ fallback, isHost, setupMode }: { fallback?: ReactNode; isHost: boolean; setupMode?: boolean }) {
   const tracks = useTracks([Track.Source.Camera]);
-  const refs = tracks.filter((t) => isTrackReference(t) && Boolean(t.publication?.track));
+  const allRefs = tracks.filter((t) => isTrackReference(t) && Boolean(t.publication?.track));
+  // Muted/unpublished camera = paused: show product fallback, never
+  // a frozen/black frame.
+  const refs = allRefs.filter((t) => !t.publication?.isMuted);
+  const cameraPaused = refs.length === 0 && allRefs.length > 0;
   const cameraTrack =
     refs.find((ref) => ref.participant.isLocal === isHost) ??
     refs.find((ref) => !ref.participant.isLocal) ??
@@ -36,9 +40,13 @@ function RoomVideoView({ fallback, isHost, setupMode }: { fallback?: ReactNode; 
     <View style={styles.videoFallback}>
       {fallback}
       <Text style={styles.fallbackText}>
-        {isHost
-          ? "Connecting camera… buyers see you once publishing starts."
-          : "Seller camera isn't live yet — showing the product. It appears automatically when the seller goes live with camera."}
+        {cameraPaused
+          ? isHost
+            ? "Camera off — buyers see the product."
+            : "Seller camera is paused — showing the product."
+          : isHost
+            ? "Connecting camera… buyers see you once publishing starts."
+            : "Seller camera isn't live yet — showing the product. It appears automatically when the seller goes live with camera."}
       </Text>
     </View>
   );
@@ -46,29 +54,51 @@ function RoomVideoView({ fallback, isHost, setupMode }: { fallback?: ReactNode; 
 
 function HostControls({ setupMode }: { setupMode?: boolean }) {
   const { localParticipant, isCameraEnabled, isMicrophoneEnabled } = useLocalParticipant();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const toggle = async (kind: "camera" | "mic") => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (kind === "camera") await localParticipant.setCameraEnabled(!isCameraEnabled);
+      else await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
+      setNote("");
+    } catch (reason) {
+      // Intentional off during pending publication: not an error.
+      if (isIntentionalMediaStop(reason)) setNote("");
+      else {
+        console.warn("[ShopOn LiveKit] toggle failed", reason);
+        setNote(kind === "camera" ? "Camera could not switch. Try again." : "Microphone could not switch. Try again.");
+      }
+    } finally { setBusy(false); }
+  };
+  const liveLabel = isCameraEnabled
+    ? "● Live to buyers — camera publishing"
+    : isMicrophoneEnabled
+      ? "● Live audio to buyers — camera off, buyers see the product"
+      : "Connected — camera and microphone off, buyers see the product";
   if (!setupMode) {
     return (
       <View style={styles.compactControls}>
-        <Pressable accessibilityRole="button" accessibilityLabel={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch(() => undefined)}>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void toggle("mic")}>
           <Text style={styles.iconText}>{isMicrophoneEnabled ? "🎤" : "🔇"}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void localParticipant.setCameraEnabled(!isCameraEnabled).catch(() => undefined)}>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]} onPress={() => void toggle("camera")}>
           <Text style={styles.iconText}>{isCameraEnabled ? "📷" : "🚫"}</Text>
         </Pressable>
-        {isCameraEnabled ? <Text style={styles.compactLive}>● Live to buyers</Text> : null}
+        <Text style={isCameraEnabled || isMicrophoneEnabled ? styles.compactLive : styles.compactOff}>{liveLabel}</Text>
+        {note ? <Text style={styles.compactOff}>{note}</Text> : null}
       </View>
     );
   }
   return (
     <View style={styles.streamControls}>
-      <Text style={styles.streamStatus}>
-        {isCameraEnabled ? "● Live to buyers — camera publishing" : "Asking camera permission / publishing…"}
-        {isMicrophoneEnabled ? " · Mic on" : " · Mic muted"}
-      </Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"} style={({ pressed }) => [styles.streamButton, pressed && styles.pressed]} onPress={() => void localParticipant.setCameraEnabled(!isCameraEnabled).catch(() => undefined)}>
+      <Text style={styles.streamStatus}>{liveLabel}{isMicrophoneEnabled ? " · Mic on" : " · Mic muted"}</Text>
+      {note ? <Text style={styles.streamStatus}>{note}</Text> : null}
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel={isCameraEnabled ? "Turn camera off" : "Turn camera on"} style={({ pressed }) => [styles.streamButton, pressed && styles.pressed]} onPress={() => void toggle("camera")}>
         <Text style={styles.streamButtonText}>{isCameraEnabled ? "Turn camera off" : "Turn camera on"}</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} style={({ pressed }) => [styles.streamButton, pressed && styles.pressed]} onPress={() => void localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch(() => undefined)}>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"} style={({ pressed }) => [styles.streamButton, pressed && styles.pressed]} onPress={() => void toggle("mic")}>
         <Text style={styles.streamButtonText}>{isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}</Text>
       </Pressable>
     </View>
@@ -118,7 +148,11 @@ export default function LiveKitStage({ serverUrl, token, role, setupMode, micGra
       video={role === "host"}
       onConnected={() => onStatus("")}
       onDisconnected={() => onStatus("Live video disconnected — showing the product. Bidding still works.")}
-      onError={(error) => onStatus(`Live video unavailable — showing the product. Bidding still works. ${fullErrorText(error)}`)}
+      onError={(error) => {
+        if (isIntentionalMediaStop(error)) return;
+        console.warn("[ShopOn LiveKit] room error", error);
+        onStatus(friendlyLiveVideoError(error));
+      }}
       onMediaDeviceFailure={() => onStatus("Camera/microphone permission denied or no device. Allow access in system Settings for ShopOn, then retry.")}
     >
       <RoomVideoView fallback={fallback} isHost={role === "host"} setupMode={setupMode} />
@@ -135,7 +169,8 @@ const styles = themedStyles(() => StyleSheet.create({
   compactControls: { position: "absolute", top: 204, left: spacing.md, zIndex: 25, flexDirection: "row", alignItems: "center", gap: 6 },
   iconButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(8,8,10,.72)", borderWidth: 1, borderColor: colors.liveBorder, alignItems: "center", justifyContent: "center" },
   iconText: { fontSize: 15 },
-  compactLive: { color: "#4ade80", fontWeight: "700", fontSize: 11 },
+  compactLive: { color: "#4ade80", fontWeight: "700", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
+  compactOff: { color: colors.liveText, fontWeight: "700", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   streamStatus: { color: colors.liveText, fontWeight: "700", fontSize: 11, backgroundColor: colors.liveOverlay, borderRadius: radii.sm, paddingHorizontal: 8, paddingVertical: 5, overflow: "hidden" },
   streamButton: { minHeight: 44, borderRadius: radii.pill, backgroundColor: colors.liveOverlay, borderWidth: 1, borderColor: colors.liveBorder, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   streamButtonText: { color: colors.liveText, fontWeight: "700", fontSize: 12 },

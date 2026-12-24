@@ -201,3 +201,23 @@ export function fullErrorText(reason: unknown): string {
     return String(reason);
   }
 }
+
+/** Intentional camera/mic off or stop can make a pending LiveKit
+ * publication reject with this message. That is the user doing
+ * exactly what they asked — never surface it as an error. */
+export function isIntentionalMediaStop(reason: unknown): boolean {
+  const text = reason instanceof Error ? reason.message : String(reason ?? "");
+  return /cancelled publication by calling unpublish|cancelled publication|publication.*cancel/i.test(text);
+}
+
+/** User-facing live-video error: plain words only, never hosts,
+ * token claims, identity/room suffixes or raw SDK text. Full detail
+ * stays in console diagnostics for developers. */
+export function friendlyLiveVideoError(reason: unknown): string {
+  if (isIntentionalMediaStop(reason)) return "";
+  const text = reason instanceof Error ? reason.message : String(reason ?? "");
+  if (/permission|notallowed|denied/i.test(text)) return "Camera/microphone permission was denied. Allow access for ShopOn, then try again.";
+  if (/timed out|timeout|network|disconnect|signal/i.test(text)) return "Live video connection timed out. Check your connection and tap Reconnect video.";
+  if (/invalid token|unauthorized|401/i.test(text)) return "Live video session expired. Tap Reconnect video to refresh it.";
+  return "Live video could not connect. Showing the product — bidding and chat still work.";
+}
