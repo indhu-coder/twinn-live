@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 import { isShowLive } from "../shows";
 import type { ShowSummary } from "../shows";
 import type { FeedProduct } from "../hooks/useLiveFeed";
@@ -133,7 +133,7 @@ export function LiveFeedEndCard({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   page: {
     width: "100%",
     maxWidth: 430,
@@ -230,4 +230,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   pressed: { opacity: 0.72 },
-});
+}));

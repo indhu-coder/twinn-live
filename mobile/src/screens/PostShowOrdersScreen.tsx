@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,7 +14,8 @@ import { BottomTabBar } from "../components/BottomTabBar";
 import { formatPrice } from "../components/ItemGallery";
 import { EstimateText } from "../currency";
 import { ItemImage } from "../components/ItemImage";
-import { card, colors, radii, spacing, typography } from "../theme";
+import { ListRowsSkeleton } from "../components/Skeleton";
+import { card, colors, radii, spacing, typography, themedStyles } from "../theme";
 
 type OrderItem = {
   item_id?: string;
@@ -143,7 +143,7 @@ export function PostShowOrdersScreen() {
         method: "POST",
       });
       setNotice(
-        "Settlement retry queued — this page refreshes automatically. If it stays pending, check the Celery Worker window and PAYMENTS_DEMO_MODE, then retry again.",
+        "Settlement retry queued — this page refreshes automatically. If it stays pending, please retry again in a moment.",
       );
       await loadOrders();
     } catch (reason) {
@@ -168,7 +168,7 @@ export function PostShowOrdersScreen() {
       });
       setNotice(
         `Shipping label ready — tracking ${result.tracking_id}` +
-          (result.prototype ? " (prototype label, no carrier charge)" : ""),
+          (result.prototype ? " · Demo label, no carrier charge" : ""),
       );
       await loadOrders();
     } catch (reason) {
@@ -192,7 +192,7 @@ export function PostShowOrdersScreen() {
       });
       setNotice(
         `Marked shipped — tracking ${result.tracking_id}` +
-          (result.prototype ? " (prototype fulfilment)" : ""),
+          (result.prototype ? " · Demo fulfilment" : ""),
       );
       await loadOrders();
     } catch (reason) {
@@ -208,7 +208,9 @@ export function PostShowOrdersScreen() {
       <Text style={styles.eyebrow}>FULFILLMENT</Text>
       <Text style={styles.heading}>Post-show orders</Text>
       <Text style={styles.subheading}>Combined bundles, weights, and shipping labels</Text>
-      {loading ? <ActivityIndicator color={colors.text} /> : null}
+      {loading && orders.length === 0 && pending.length === 0 ? (
+        <ListRowsSkeleton label="Loading orders…" count={3} />
+      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Refresh orders"
@@ -401,7 +403,7 @@ export function PostShowOrdersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   scroll: { flex: 1, backgroundColor: colors.background },
   container: {
@@ -495,4 +497,4 @@ const styles = StyleSheet.create({
     backgroundColor: "#fef2f2",
   },
   error: { color: colors.danger, fontWeight: "700", lineHeight: 20 },
-});
+}));

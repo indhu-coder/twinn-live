@@ -12,7 +12,7 @@ import { useRouter } from "expo-router";
 import { useAuctionSocket } from "../hooks/useAuctionSocket";
 import { useAuth } from "../auth";
 import { useCurrency } from "../currency";
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Toast } from "../components/Toast";
@@ -215,8 +215,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           );
       setGiveawayMessage(
         result.winner_name
-          ? `🎁 "${result.title}" awarded to ${result.winner_name}`
-          : "Giveaway awarded to a viewer 🎁",
+          ? `Giveaway "${result.title}" awarded to ${result.winner_name}`
+          : "Giveaway awarded to a viewer",
       );
       await refreshShow().catch(() => undefined);
     } catch (reason) {
@@ -255,7 +255,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       });
       showToast(
         `Bought ${item.title} for ${formatPrice(result.total_amount, result.currency)}` +
-          (result.payment?.demo ? " (demo payment — no real money moved)" : "") +
+          (result.payment?.demo ? " · Demo checkout, no real money moved" : "") +
           (result.quantity_remaining > 0
             ? ` · ${result.quantity_remaining} left`
             : " · sold out"),
@@ -581,7 +581,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             shopThumbUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
             shopThumbTitle={auction.pinnedItem ?? "Shop"}
             onMore={() => setSheet("more")}
-            onClip={() => showToast("Clip saved (prototype)")}
+            onClip={() => showToast("Clip saved")}
             onBoost={() => setSheet("boost")}
             onShare={() => setSheet("share")}
             onWallet={() => setSheet("payments")}
@@ -720,8 +720,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           setBoostCount((count) => count + 1);
           showToast(
             isHost
-              ? "Live item highlighted (prototype boost)"
-              : "Boost sent 🚀 (prototype)",
+              ? "Live item highlighted"
+              : "Boost sent",
           );
         }}
         onToast={showToast}
@@ -750,7 +750,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           miniPreviewLive: liveNow,
           onPreBid: (item) => {
             setPreBidIds((existing) => new Set(existing).add(item.item_id));
-            showToast(`Pre-bid noted for ${item.title} (prototype)`);
+            showToast(`Pre-bid noted for ${item.title}`);
           },
           onBuyNow: !isHost && showLive ? (item) => void buyNow(item) : undefined,
           buyNowBusyId,
@@ -797,7 +797,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.liveBackground },
   scroll: { flex: 1, backgroundColor: colors.liveBackground },
   rootContent: { paddingBottom: 24, backgroundColor: colors.liveBackground },
@@ -979,4 +979,4 @@ const styles = StyleSheet.create({
   },
   currencyRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: -4 },
   pressed: { opacity: 0.72 },
-});
+}));

@@ -9,10 +9,11 @@ import {
   View,
 } from "react-native";
 
-import { colors, radii } from "../theme";
+import { colors, radii, themedStyles } from "../theme";
 
 export { ShopOnLogo, ShopOnLogoMark, ShopOnWordmark } from "./ShopOnLogo";
 import { ShopOnLogo, ShopOnWordmark } from "./ShopOnLogo";
+import { BrandProgress } from "./ShopOnLoader";
 
 // E-commerce things that fly into the bag: start offsets from the
 // logo centre (edges of the phone column) with staggered delays.
@@ -169,18 +170,19 @@ export function ShopOnSplash({ onDone }: { onDone: () => void }) {
             <ShopOnLogo size={112} />
           </Animated.View>
         </View>
-        <ShopOnWordmark size={58} />
+        <ShopOnWordmark size={52} onDark={false} />
         <Text style={styles.tagline}>
           Every <Text style={styles.taglineWin}>Win</Text> Matters
         </Text>
         <View style={styles.swoosh} />
+        <View style={styles.loader}><BrandProgress label="Loading ShopOn" /></View>
         <Text style={styles.skipHint}>Tap to skip</Text>
       </Animated.View>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: {
     position: "absolute",
     top: 0,
@@ -199,28 +201,29 @@ const styles = StyleSheet.create({
   },
   watchOn: {
     color: colors.shopNavy,
-    fontSize: 30,
+    fontSize: 26,
     fontWeight: "800",
     letterSpacing: -0.5,
   },
   stage: {
-    width: 320,
+    width: "100%",
+    maxWidth: 320,
     height: 300,
     alignItems: "center",
     justifyContent: "center",
   },
   flyer: {
     position: "absolute",
-    fontSize: 46,
+    fontSize: 40,
     zIndex: 2,
   },
   tagline: {
     color: colors.shopNavy,
-    fontSize: 24,
+    fontSize: 21,
     fontWeight: "800",
     letterSpacing: -0.3,
   },
-  taglineWin: { color: colors.shopPink },
+  taglineWin: { color: colors.shopNavy, textDecorationLine: "underline", textDecorationColor: colors.shopPink },
   swoosh: {
     width: 210,
     height: 7,
@@ -229,10 +232,11 @@ const styles = StyleSheet.create({
     transform: [{ rotate: "-2deg" }],
     marginTop: 8,
   },
+  loader: { marginTop: 18 },
   skipHint: {
-    color: "rgba(20,16,46,.55)",
+    color: "rgba(20,16,46,.78)",
     fontSize: 12,
     fontWeight: "700",
     marginTop: 26,
   },
-});
+}));

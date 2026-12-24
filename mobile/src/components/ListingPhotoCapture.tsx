@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { apiRequest } from "../api";
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 import { ItemImage } from "./ItemImage";
 
 type Props = {
@@ -325,7 +325,7 @@ function Btn({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   box: { gap: spacing.sm },
   headerRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
   label: { color: colors.text, fontSize: 12, fontWeight: "700", letterSpacing: 0.2 },
@@ -353,7 +353,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     alignItems: "center",
   },
-  coverLabelText: { color: "#fff", fontSize: 9, fontWeight: "600", letterSpacing: 0.6 },
+  coverLabelText: { color: "#fff", fontSize: 10, fontWeight: "700", letterSpacing: 0.6 },
   selectedRow: { flexDirection: "row", alignItems: "center", gap: 14 },
   selectedText: { color: colors.muted, fontSize: 11, flex: 1 },
   textAction: { paddingVertical: 4 },
@@ -364,7 +364,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.text,
     borderRadius: radii.pill,
     paddingHorizontal: 16,
-    minHeight: 38,
+    minHeight: 44,
     justifyContent: "center",
   },
   btnSecondary: {
@@ -374,4 +374,4 @@ const styles = StyleSheet.create({
   },
   btnText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
   btnSecondaryText: { color: colors.text },
-});
+}));

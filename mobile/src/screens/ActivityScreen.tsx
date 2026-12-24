@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,9 +15,10 @@ import { BottomTabBar } from "../components/BottomTabBar";
 import { formatPrice } from "../components/ItemGallery";
 import { EstimateText } from "../currency";
 import { ItemImage } from "../components/ItemImage";
+import { ListRowsSkeleton } from "../components/Skeleton";
 import { removeSaved, useSaved } from "../saved";
 import { fetchDemoShowId, fetchShows } from "../shows";
-import { card, colors, radii, spacing, typography } from "../theme";
+import { card, colors, radii, spacing, typography, themedStyles } from "../theme";
 
 const TABS = ["Purchases", "Bids", "Offers", "Saved", "Sales"] as const;
 type ActivityTab = (typeof TABS)[number];
@@ -178,7 +178,7 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
       setSales(rows);
       setSalesError("");
     } catch {
-      setSalesError("Unable to load sales. Is the backend running?");
+      setSalesError("Unable to load sales. Check your connection and retry.");
     } finally {
       setSalesLoading(false);
     }
@@ -296,10 +296,7 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
           </>
         ) : activeTab === "Sales" && isSeller ? (
           salesLoading && sales.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <ActivityIndicator color={colors.brandYellow} />
-              <Text style={styles.emptyBody}>Loading your sales…</Text>
-            </View>
+            <ListRowsSkeleton label="Loading your sales…" count={4} />
           ) : salesError ? (
             <View style={styles.emptyCard}>
               <Text accessibilityRole="alert" style={styles.error}>{salesError}</Text>
@@ -356,10 +353,10 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
         ) : (activeTab === "Purchases" || activeTab === "Bids") &&
           (activityLoading || (activeTab === "Purchases" ? activity.purchases : activity.bids).length > 0) ? (
           activityLoading && (activeTab === "Purchases" ? activity.purchases : activity.bids).length === 0 ? (
-            <View style={styles.emptyCard}>
-              <ActivityIndicator color={colors.brandYellow} />
-              <Text style={styles.emptyBody}>Loading {activeTab.toLowerCase()}…</Text>
-            </View>
+            <ListRowsSkeleton
+              label={`Loading ${activeTab.toLowerCase()}…`}
+              count={4}
+            />
           ) : (
             (activeTab === "Purchases" ? activity.purchases : activity.bids).map((row) => (
               <Pressable
@@ -391,11 +388,11 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
             <Text style={styles.emptyBody}>{copy.body}</Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Join the demo show"
+              accessibilityLabel="Join the live show"
               onPress={joinDemo}
               style={({ pressed }) => [styles.yellowButton, pressed && styles.pressed]}
             >
-              <Text style={styles.yellowButtonText}>Join demo show</Text>
+              <Text style={styles.yellowButtonText}>Join live show</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -413,7 +410,7 @@ export function ActivityScreen({ initialTab }: { initialTab?: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.homeBackground },
   scroll: { flex: 1 },
   container: {
@@ -425,7 +422,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   eyebrow: { ...typography.eyebrow, color: colors.brandYellow },
-  heading: { color: colors.homeText, fontSize: 20, fontWeight: "800", lineHeight: 24 },
+  heading: { color: colors.homeText, fontSize: 17, fontWeight: "800", lineHeight: 21 },
   headingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   tabRow: {
     flexDirection: "row",
@@ -446,7 +443,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   tabSelected: { backgroundColor: colors.yellow },
-  tabText: { color: colors.homeMuted, fontWeight: "700", fontSize: 11 },
+  tabText: { color: colors.homeMuted, fontWeight: "700", fontSize: 12 },
   tabTextSelected: { color: colors.onYellow, fontWeight: "700" },
   emptyCard: { backgroundColor: colors.homeSurface, borderColor: colors.homeBorder, borderWidth: 1, borderRadius: radii.xl, padding: spacing.md, gap: spacing.md, alignItems: "stretch" },
   emptyTitle: { color: colors.homeText, fontSize: 13, fontWeight: "800", textAlign: "center" },
@@ -465,7 +462,7 @@ const styles = StyleSheet.create({
   },
   rowImage: { width: 72 },
   rowText: { flex: 1, gap: 3 },
-  rowTitle: { color: colors.homeText, fontSize: 12, fontWeight: "700" },
+  rowTitle: { color: colors.homeText, fontSize: 13, fontWeight: "700" },
   rowMeta: { color: colors.homeMuted, fontSize: 11, lineHeight: 17 },
   rowActions: { flexDirection: "row", gap: spacing.sm, marginTop: 4 },
   smallBlack: {
@@ -494,7 +491,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  yellowButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "700" },
+  yellowButtonText: { color: colors.onYellow, fontSize: 13, fontWeight: "700" },
   blackButton: {
     minHeight: 52,
     borderRadius: radii.pill,
@@ -504,4 +501,4 @@ const styles = StyleSheet.create({
   },
   blackButtonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
   pressed: { opacity: 0.75 },
-});
+}));

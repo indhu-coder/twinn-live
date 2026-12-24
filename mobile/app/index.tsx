@@ -1,7 +1,7 @@
 import { Link, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,8 +12,9 @@ import {
 
 import { getApiBaseUrl } from "../src/api";
 import { useAuth } from "../src/auth";
-import { card, colors, input, radii, spacing, typography } from "../src/theme";
+import { card, colors, input, radii, spacing, typography, themedStyles } from "../src/theme";
 import { ShopOnLogo, ShopOnWordmark } from "../src/components/ShopOnLogo";
+import { ButtonLoader } from "../src/components/ShopOnLoader";
 
 type AuthMode = "signup" | "login";
 type AccountRole = "buyer" | "seller";
@@ -39,6 +40,7 @@ const SOCIAL_PROVIDERS: { name: SocialProvider; mark: string; markColor: string 
  */
 export default function IndexScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { setSession } = useAuth();
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [socialProvider, setSocialProvider] = useState<SocialProvider | null>(null);
@@ -223,7 +225,7 @@ export default function IndexScreen() {
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={styles.root}
+      contentContainerStyle={[styles.root, { paddingTop: Math.max(insets.top, spacing.xxl), paddingBottom: Math.max(insets.bottom, spacing.xxl) }]}
       keyboardShouldPersistTaps="handled"
     >
       <View style={styles.shell}>
@@ -235,7 +237,7 @@ export default function IndexScreen() {
               <Text style={styles.brandName}>Every Win Matters</Text>
             </View>
             <View style={styles.livePill}>
-              <Text style={styles.livePillText}>PROTOTYPE</Text>
+              <Text style={styles.livePillText}>DEMO</Text>
             </View>
           </View>
           <Text style={styles.heading}>Watch on ShopOn. Bid live, win live.</Text>
@@ -362,7 +364,7 @@ export default function IndexScreen() {
               </Pressable>
               {busy && busyLabel ? (
                 <View style={styles.busyRow}>
-                  <ActivityIndicator color={colors.text} />
+                  <ButtonLoader color={colors.shopPink} />
                   <Text style={styles.note}>{busyLabel}</Text>
                 </View>
               ) : null}
@@ -583,7 +585,7 @@ export default function IndexScreen() {
               busy && styles.disabled,
             ]}
           >
-            {busy ? <ActivityIndicator color={colors.onAccent} /> : null}
+            {busy ? <ButtonLoader color={colors.onAccent} /> : null}
             <Text style={styles.buttonText}>
               {busy
                 ? busyKind === "register"
@@ -599,10 +601,10 @@ export default function IndexScreen() {
         <Link href="/live/demo-show" asChild>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Watch demo show"
+            accessibilityLabel="Watch live show"
             style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
           >
-            <Text style={styles.secondaryText}>Watch demo show</Text>
+            <Text style={styles.secondaryText}>Watch live show</Text>
           </Pressable>
         </Link>
         <Text style={styles.footer}>Watch on ShopOn — Every Win Matters.</Text>
@@ -611,7 +613,7 @@ export default function IndexScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   scroll: { flex: 1, backgroundColor: colors.backgroundOpening },
   root: {
     flexGrow: 1,
@@ -636,13 +638,13 @@ const styles = StyleSheet.create({
   brandName: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
   livePill: {
     marginLeft: "auto",
-    backgroundColor: colors.live,
+    backgroundColor: colors.text,
     borderRadius: radii.pill,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
   livePillText: { color: colors.onAccent, fontSize: 11, fontWeight: "700", letterSpacing: 1.5 },
-  heading: { ...typography.heading, fontSize: 18, lineHeight: 27 },
+  heading: { ...typography.heading, fontSize: 17, lineHeight: 22 },
   subheading: { ...typography.subheading, color: colors.textSecondary },
   login: { ...card, padding: spacing.xl, gap: spacing.md },
   sectionTitle: { ...typography.sectionTitle, fontSize: 15 },
@@ -658,13 +660,13 @@ const styles = StyleSheet.create({
   },
   authTab: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radii.pill,
   },
   authTabSelected: { backgroundColor: colors.text },
-  authTabText: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  authTabText: { color: colors.text, fontSize: 13, fontWeight: "700" },
   authTabTextSelected: { color: colors.onAccent },
   socialButtons: { gap: spacing.sm },
   socialButton: {
@@ -674,18 +676,18 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: spacing.sm,
     borderRadius: radii.pill,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
     paddingHorizontal: spacing.lg,
   },
   socialButtonSelected: {
-    borderColor: colors.yellow,
+    borderColor: colors.text,
     borderWidth: 2,
     backgroundColor: colors.yellowSoft,
   },
   socialMark: { fontSize: 13, fontWeight: "700", minWidth: 24, textAlign: "center" },
-  socialButtonText: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  socialButtonText: { color: colors.text, fontSize: 13, fontWeight: "700" },
   socialChooser: {
     gap: spacing.sm,
     borderRadius: radii.lg,
@@ -748,13 +750,13 @@ const styles = StyleSheet.create({
     minHeight: 56,
     justifyContent: "center",
     borderRadius: radii.md,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: colors.borderStrong,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     backgroundColor: colors.surface,
   },
-  quickFillSelected: { borderColor: colors.yellow, backgroundColor: colors.yellowSoft, borderWidth: 2 },
+  quickFillSelected: { borderColor: colors.text, backgroundColor: colors.yellowSoft, borderWidth: 2 },
   quickFillTitle: { color: colors.text, fontWeight: "700" },
   quickFillSub: { color: colors.muted, fontSize: 11, marginTop: 2 },
   note: { ...typography.caption },
@@ -776,7 +778,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.text,
   },
-  buttonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
+  buttonText: { color: colors.onAccent, fontSize: 13, fontWeight: "700" },
   pressed: { opacity: 0.75 },
   disabled: { opacity: 0.55 },
   secondary: {
@@ -795,4 +797,4 @@ const styles = StyleSheet.create({
   forgotButton: { minHeight: 44, alignSelf: "flex-end", justifyContent: "center", paddingHorizontal: 8 },
   forgotText: { color: colors.text, fontWeight: "700", fontSize: 12, textDecorationLine: "underline" },
   forgotNote: { color: colors.muted, fontSize: 12, lineHeight: 18 },
-});
+}));

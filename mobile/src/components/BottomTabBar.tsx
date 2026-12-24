@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
+import { useTheme } from "../themeMode";
 
 export type TabKey = "home" | "categories" | "sell" | "activity" | "account" | "admin";
 
@@ -46,7 +47,9 @@ function tabForPath(pathname: string): TabKey | null {
  * the same on web and native without restructuring existing routes
  * (/live/[showId], /studio, /orders/[showId] stay as they are).
  */
-export function BottomTabBar({ active, dark = true }: { active?: TabKey; dark?: boolean }) {
+export function BottomTabBar({ active, dark: darkProp = true }: { active?: TabKey; dark?: boolean }) {
+  const { mode } = useTheme();
+  const dark = mode === "dark" && darkProp;
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
@@ -106,7 +109,7 @@ export function BottomTabBar({ active, dark = true }: { active?: TabKey; dark?: 
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   bar: {
     borderTopWidth: 1,
     borderTopColor: colors.border,
@@ -129,7 +132,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   iconWrapSelected: { backgroundColor: colors.yellowSoft },
-  icon: { color: colors.muted, fontSize: 13, fontWeight: "700", lineHeight: 24 },
+  icon: { color: colors.muted, fontSize: 16, fontWeight: "700", lineHeight: 24 },
   iconSelected: { color: colors.text },
   sellButton: {
     width: 48,
@@ -139,7 +142,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  sellIcon: { color: colors.onYellow, fontSize: 15, fontWeight: "700", lineHeight: 28 },
+  sellIcon: { color: colors.onYellow, fontSize: 18, fontWeight: "700", lineHeight: 28 },
   sellButtonSelected: { borderWidth: 2, borderColor: colors.homeText },
   label: { color: colors.muted, fontSize: 11, fontWeight: "700" },
   labelSelected: { color: colors.text, fontWeight: "700" },
@@ -150,4 +153,4 @@ const styles = StyleSheet.create({
   iconSelectedDark: { color: colors.brandYellow },
   labelDark: { color: colors.homeMuted },
   labelSelectedDark: { color: colors.homeText },
-});
+}));

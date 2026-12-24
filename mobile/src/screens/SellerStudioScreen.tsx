@@ -21,10 +21,12 @@ import {
 import type { ListingType, ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
 import { ListingPhotoCapture } from "../components/ListingPhotoCapture";
+import { CategoryPicker } from "../components/Recommendations";
+import { ButtonLoader } from "../components/ShopOnLoader";
+import { ListingRowsSkeleton, ListRowsSkeleton } from "../components/Skeleton";
 import { useAuth } from "../auth";
 import { BottomTabBar } from "../components/BottomTabBar";
-import { CATEGORIES, PRODUCT_CATEGORIES } from "../shows";
-import { card, colors, input, radii, spacing, typography } from "../theme";
+import { card, colors, input, radii, spacing, typography, themedStyles } from "../theme";
 
 type Props = {
   showId?: string;
@@ -249,6 +251,16 @@ export function SellerStudioScreen({ showId }: Props) {
   );
   const announcedResultRef = useRef("");
   const [showItems, setShowItems] = useState<ShowItem[]>([]);
+  // False until this show's listings load once: skeleton, not empty text.
+  const [itemsLoaded, setItemsLoaded] = useState(false);
+  const existingCategories = [
+    ...new Set(
+      [
+        ...showItems.map((item) => item.category ?? ""),
+        ...drafts.map((draft) => draft.category),
+      ].filter(Boolean),
+    ),
+  ];
   const [showCurrency, setShowCurrency] = useState("INR");
   const [listingFilter, setListingFilter] = useState<ListingFilter>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -341,7 +353,7 @@ export function SellerStudioScreen({ showId }: Props) {
         : "sold";
       const settlementNote =
         item.settlement_status === "failed"
-          ? " Settlement failed in the background — tap Retry settlement in Go Live (check Celery and PAYMENTS_DEMO_MODE); you can still start the next item."
+          ? " Settlement failed in the background — tap Retry settlement in Go Live; you can still start the next item."
           : item.settlement_status === "pending"
             ? " Settlement is running in the background — the order will appear automatically."
             : "";
@@ -375,6 +387,7 @@ export function SellerStudioScreen({ showId }: Props) {
     );
     const currency = show.currency ?? showCurrency;
     setShowItems(fetched);
+    setItemsLoaded(true);
     if (show.currency) setShowCurrency(show.currency);
     setShowStatus(show.status ?? "");
     if (show.title) setManagedTitle(show.title);
@@ -426,8 +439,10 @@ export function SellerStudioScreen({ showId }: Props) {
   useEffect(() => {
     if (!managedShowId) {
       setShowItems([]);
+      setItemsLoaded(false);
       return;
     }
+    setItemsLoaded(false);
     void refreshShowItems(managedShowId).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [managedShowId]);
@@ -664,7 +679,7 @@ export function SellerStudioScreen({ showId }: Props) {
       );
       await refreshShowItems(managedShowId).catch(() => undefined);
       setMessage(
-        `🎁 "${result.title}" awarded${result.winner_name ? ` to ${result.winner_name}` : " to a viewer"}` +
+        `Giveaway "${result.title}" awarded${result.winner_name ? ` to ${result.winner_name}` : " to a viewer"}` +
           (result.quantity_remaining > 0
             ? ` · ${result.quantity_remaining} left to award`
             : "") +
@@ -702,7 +717,7 @@ export function SellerStudioScreen({ showId }: Props) {
       );
       await refreshShowItems(managedShowId).catch(() => undefined);
       setMessage(
-        `🎁 "${result.title}" awarded${result.winner_name ? ` to ${result.winner_name}` : " to a viewer"}.`,
+        `Giveaway "${result.title}" awarded${result.winner_name ? ` to ${result.winner_name}` : " to a viewer"}.`,
       );
     });
 
@@ -786,7 +801,7 @@ export function SellerStudioScreen({ showId }: Props) {
       announcedResultRef.current = "";
       await refreshShowItems(managedShowId).catch(() => undefined);
       setMessage(
-        "Settlement retry queued. This page and Orders update automatically when it lands — if it stays pending, check the Celery Worker window and PAYMENTS_DEMO_MODE.",
+        "Settlement retry queued. This page and Orders update automatically when it lands — if it stays pending, please retry in a moment.",
       );
     });
 
@@ -1005,7 +1020,7 @@ export function SellerStudioScreen({ showId }: Props) {
           </View>
           {editingId === item.item_id ? (
             <View style={styles.editorBox}>
-              <ListingEditor draft={editDraft} onChange={setEditDraft} accessToken={authToken} />
+              <ListingEditor draft={editDraft} onChange={setEditDraft} accessToken={authToken} existingCategories={existingCategories} />
               <ActionButton
                 title="Save listing"
                 accent
@@ -1138,19 +1153,13 @@ export function SellerStudioScreen({ showId }: Props) {
                   style={styles.input}
                 />
                 <Text style={styles.fieldLabel}>Category</Text>
-                <View style={styles.chipRow}>
-                  {CATEGORIES.filter(
-                    (entry) =>
-                      entry !== "For You" && entry !== "Trending" && entry !== "Live Now",
-                  ).map((entry) => (
-                    <Chip
-                      key={entry}
-                      label={entry}
-                      selected={showCategory === entry}
-                      onPress={() => setShowCategory(entry)}
-                    />
-                  ))}
-                </View>
+                <CategoryPicker
+                  value={showCategory}
+                  onChange={setShowCategory}
+                  title={showTitle}
+                  description={showDescription}
+                  existingCategories={existingCategories}
+                />
                 <Text style={styles.fieldLabel}>Description</Text>
                 <TextInput
                   value={showDescription}
@@ -1257,7 +1266,9 @@ export function SellerStudioScreen({ showId }: Props) {
                   />
                 ))}
               </ScrollView>
-              {visibleListings.length === 0 ? (
+              {!itemsLoaded ? (
+                <ListingRowsSkeleton label="Loading listings…" count={4} />
+              ) : visibleListings.length === 0 ? (
                 <Text style={styles.meta}>
                   No listings match this filter yet. Add one below.
                 </Text>
@@ -1272,7 +1283,7 @@ export function SellerStudioScreen({ showId }: Props) {
               {adding ? (
                 <View style={styles.editorBox}>
                   <Text style={styles.itemHeading}>New listing</Text>
-                  <ListingEditor draft={addDraft} onChange={setAddDraft} accessToken={authToken} />
+                  <ListingEditor draft={addDraft} onChange={setAddDraft} accessToken={authToken} existingCategories={existingCategories} />
                   <ActionButton
                     title="Add listing to show"
                     accent
@@ -1330,7 +1341,7 @@ export function SellerStudioScreen({ showId }: Props) {
                       />
                     ) : null}
                   </View>
-                  <ListingEditor accessToken={authToken} draft={draft}
+                  <ListingEditor accessToken={authToken} existingCategories={existingCategories} draft={draft}
                     onChange={(next) =>
                       setDrafts((current) =>
                         current.map((entry, entryIndex) =>
@@ -1354,7 +1365,7 @@ export function SellerStudioScreen({ showId }: Props) {
                 ))}
               </View>
               <Text style={styles.meta}>
-                Prototype note: no commission is charged in demo mode.
+                No commission is charged in demo mode.
                 Live selling fees will be shown here before real payments
                 switch on.
               </Text>
@@ -1503,7 +1514,11 @@ export function SellerStudioScreen({ showId }: Props) {
             </Text>
             {shipError ? <Text style={styles.error}>{shipError}</Text> : null}
             {!shipLoaded && !shipError ? (
-              <ActivityIndicator color={colors.text} />
+              <ListRowsSkeleton
+                label="Loading shipping settings…"
+                count={2}
+                thumb={false}
+              />
             ) : null}
             <Text style={styles.fieldLabel}>Profile name</Text>
             <TextInput
@@ -1651,6 +1666,8 @@ export function SellerStudioScreen({ showId }: Props) {
                         : "● Go Live"
                 }
                 accent
+                loading={busy}
+                loadingTitle="Going live…"
                 disabled={busy || showEnded || itemIsLive || !draftAuctions.length}
                 onPress={() => void goLive()}
               />
@@ -1724,10 +1741,12 @@ function ListingEditor({
   draft,
   onChange,
   accessToken,
+  existingCategories = [],
 }: {
   draft: ListingDraft;
   onChange: (draft: ListingDraft) => void;
   accessToken: string;
+  existingCategories?: string[];
 }) {
   const set = (patch: Partial<ListingDraft>) => onChange({ ...draft, ...patch });
   return (
@@ -1858,21 +1877,14 @@ function ListingEditor({
         ))}
       </View>
       <Text style={styles.fieldLabel}>Category</Text>
-      <View style={styles.chipRow}>
-        <Chip
-          label="Not set"
-          selected={!draft.category}
-          onPress={() => set({ category: "" })}
-        />
-        {PRODUCT_CATEGORIES.map((category) => (
-          <Chip
-            key={category}
-            label={category}
-            selected={draft.category === category}
-            onPress={() => set({ category })}
-          />
-        ))}
-      </View>
+      <CategoryPicker
+        value={draft.category}
+        onChange={(category) => set({ category })}
+        title={draft.title}
+        description={draft.description}
+        existingCategories={existingCategories}
+        allowNotSet
+      />
       <Text style={styles.fieldLabel}>Shipping (blank = your Shipping defaults)</Text>
       <View style={styles.row}>
         <View style={styles.halfInput}>
@@ -2048,18 +2060,22 @@ function ActionButton({
   disabled,
   secondary = false,
   accent = false,
+  loading = false,
+  loadingTitle,
 }: {
   title: string;
   onPress: () => void;
   disabled: boolean;
   secondary?: boolean;
   accent?: boolean;
+  loading?: boolean;
+  loadingTitle?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title}
-      accessibilityState={{ disabled }}
+      accessibilityLabel={loading && loadingTitle ? loadingTitle : title}
+      accessibilityState={{ disabled, busy: loading }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -2070,6 +2086,9 @@ function ActionButton({
         disabled && styles.disabled,
       ]}
     >
+      {loading ? (
+        <ButtonLoader color={accent ? colors.onYellow : colors.text} />
+      ) : null}
       <Text
         style={[
           styles.buttonText,
@@ -2077,13 +2096,13 @@ function ActionButton({
           secondary && styles.secondaryText,
         ]}
       >
-        {title}
+        {loading && loadingTitle ? loadingTitle : title}
       </Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   scroll: { flex: 1, backgroundColor: colors.background },
   container: {
@@ -2116,7 +2135,7 @@ const styles = StyleSheet.create({
   halfInput: { flex: 1, gap: 4 },
   tabRow: { gap: 6, paddingVertical: 2 },
   tab: {
-    minHeight: 38,
+    minHeight: 44,
     justifyContent: "center",
     borderRadius: radii.pill,
     borderWidth: 1,
@@ -2148,7 +2167,7 @@ const styles = StyleSheet.create({
   },
   segment: {
     flex: 1,
-    minHeight: 38,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.surface,
@@ -2190,7 +2209,7 @@ const styles = StyleSheet.create({
   typeBadgeText: { color: colors.text, fontSize: 10, fontWeight: "800" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 },
   smallButton: {
-    minHeight: 34,
+    minHeight: 44,
     justifyContent: "center",
     borderRadius: radii.pill,
     borderWidth: 1,
@@ -2224,6 +2243,8 @@ const styles = StyleSheet.create({
   toggleText: { color: colors.text, fontWeight: "700", fontSize: 12 },
   button: {
     minHeight: 46,
+    flexDirection: "row",
+    gap: 8,
     justifyContent: "center",
     alignItems: "center",
     borderRadius: radii.pill,
@@ -2262,4 +2283,4 @@ const styles = StyleSheet.create({
     backgroundColor: "#fef2f2",
   },
   error: { color: colors.danger, fontWeight: "700", fontSize: 12, lineHeight: 17 },
-});
+}));

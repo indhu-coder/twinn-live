@@ -15,7 +15,7 @@ import {
   liveKitDiagnostics,
   type LiveKitDiagnostics,
 } from "../livekitDiagnostics";
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 
 type Props = {
   /** Resolved show UUID (never the demo-show slug). */
@@ -852,7 +852,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   wrap: {
     position: "relative",
     width: "100%",
@@ -957,4 +957,4 @@ const styles = StyleSheet.create({
   },
   controlText: { color: colors.liveText, fontWeight: "700", fontSize: 11 },
   pressed: { opacity: 0.75 },
-});
+}));

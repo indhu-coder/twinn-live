@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import type { ReactNode } from "react";
 
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 import { ItemImage } from "./ItemImage";
 import { conditionLabel, formatPrice, itemStatusLabel, listingTypeLabel, listingTypeOf, shippingLabel } from "./ItemGallery";
 import type { ShowItem } from "./ItemGallery";
@@ -726,7 +726,7 @@ export function LiveRoomSheets(props: {
   const roomLink =
     Platform.OS === "web" && typeof window !== "undefined"
       ? window.location.href
-      : `shopon://live/${props.showId}`;
+      : `twinn-live://live/${props.showId}`;
   const copyLink = async () => {
     try {
       const clipboard = (
@@ -825,7 +825,7 @@ export function LiveRoomSheets(props: {
   }
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   estimateDark: { color: colors.liveMuted },
   currencyRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 10 },
   quickChipEstimate: { color: colors.liveMuted, fontSize: 10 },
@@ -1002,7 +1002,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   preBidDone: { backgroundColor: colors.liveSurface, borderWidth: 1, borderColor: colors.brandYellow },
-  preBidText: { color: colors.onYellow, fontSize: 11, fontWeight: "700" },
+  preBidText: { color: colors.brandYellow, fontSize: 11, fontWeight: "700" },
   miniPreview: {
     alignSelf: "flex-end",
     width: 96,
@@ -1022,4 +1022,4 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   miniPreviewText: { color: colors.onAccent, fontSize: 9, fontWeight: "700" },
-});
+}));

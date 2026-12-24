@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { themedStyles } from "../theme";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 
@@ -13,6 +14,12 @@ import {
   useAccountToast,
 } from "../components/AccountChrome";
 import { Toast } from "../components/Toast";
+import { AddressSuggestionList } from "../components/Recommendations";
+import {
+  fetchOsmAddressSuggestions,
+  localAddressSuggestions,
+  type AddressSuggestion,
+} from "../recommendations";
 
 function Checkbox({
   label,
@@ -40,7 +47,7 @@ function Checkbox({
 }
 
 /**
- * Add address (reference-video layout): decorative search field,
+ * Add address (reference-video layout): recommendation search field,
  * manual entry fields, State/Postal side by side, Default Shipping /
  * Return checkboxes, Cancel grey / Save yellow pills.
  * Saves via POST /api/account/addresses.
@@ -60,6 +67,68 @@ export function AddAddressScreen() {
   const [defaultShipping, setDefaultShipping] = useState(true);
   const [isReturn, setIsReturn] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchSeq = useRef(0);
+  const appliedLabel = useRef("");
+
+  // Recommendation type-ahead: local India list instantly, then
+  // optional OpenStreetMap street results (free, no key). Failures
+  // are silent; manual entry below always works.
+  useEffect(() => {
+    const query = search.trim();
+    const seq = ++searchSeq.current;
+    if (query && query === appliedLabel.current) {
+      setSuggestions([]);
+      setSearching(false);
+      return;
+    }
+    if (query.length < 2) {
+      setSuggestions([]);
+      setSearching(false);
+      return;
+    }
+    const local = localAddressSuggestions(query);
+    setSuggestions(local);
+    if (query.length < 4 || local.length >= 5) {
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetchOsmAddressSuggestions(query, controller.signal)
+        .then((osm) => {
+          if (searchSeq.current !== seq) return;
+          const seen = new Set(local.map((entry) => entry.label.toLowerCase()));
+          setSuggestions([
+            ...local,
+            ...osm.filter((entry) => !seen.has(entry.label.toLowerCase())),
+          ].slice(0, 7));
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (searchSeq.current === seq) setSearching(false);
+        });
+    }, 650);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search]);
+
+  const applySuggestion = (suggestion: AddressSuggestion) => {
+    setCity(suggestion.city || city);
+    setState(suggestion.state || state);
+    if (suggestion.postalCode) setPostalCode(suggestion.postalCode);
+    setCountry(suggestion.country || "India");
+    if (suggestion.line1 && !line1.trim()) setLine1(suggestion.line1);
+    appliedLabel.current = suggestion.label;
+    setSearch(suggestion.label);
+    setSuggestions([]);
+    setSearching(false);
+    showToast("Address filled from suggestion — check PIN, then Save.");
+  };
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -114,12 +183,17 @@ export function AddAddressScreen() {
           label="Search address"
           value={search}
           onChangeText={setSearch}
-          placeholder="Start typing your address…"
+          placeholder="Area, city or PIN — e.g. Peelamedu, 641004…"
           autoCapitalize="words"
         />
-        {search.trim() ? (
+        <AddressSuggestionList
+          suggestions={suggestions}
+          searching={searching}
+          onSelect={applySuggestion}
+        />
+        {search.trim().length >= 2 && suggestions.length === 0 && !searching ? (
           <Text style={acctStyles.note}>
-            Address search isn't available in this prototype yet — enter it manually below.
+            No suggestion found — enter it manually below.
           </Text>
         ) : null}
 
@@ -152,6 +226,20 @@ export function AddAddressScreen() {
           autoCapitalize="words"
         />
         <Field label="City" value={city} onChangeText={setCity} autoCapitalize="words" />
+        <AddressSuggestionList
+          suggestions={
+            city.trim().length >= 2 &&
+            !suggestions.length
+              ? localAddressSuggestions(city).filter(
+                  (entry) =>
+                    entry.city.toLowerCase() !== city.trim().toLowerCase() ||
+                    entry.state.toLowerCase() !== state.trim().toLowerCase(),
+                ).slice(0, 4)
+              : []
+          }
+          searching={false}
+          onSelect={applySuggestion}
+        />
         <View style={styles.sideBySide}>
           <View style={styles.sideField}>
             <Field label="State" value={state} onChangeText={setState} autoCapitalize="words" />
@@ -201,7 +289,7 @@ export function AddAddressScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   dividerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   dividerLine: { flex: 1, height: 1, backgroundColor: acct.border },
   dividerText: { color: acct.muted, fontSize: 11, fontWeight: "700" },
@@ -247,4 +335,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   saveText: { color: acct.onYellow, fontSize: 13, fontWeight: "800" },
-});
+}));

@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { Component } from "react";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -38,11 +39,11 @@ export class LiveErrorBoundary extends Component<Props, State> {
   }
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: "#0a0a0c", alignItems: "center", justifyContent: "center", padding: 24, gap: 12 },
   title: { color: "#fff", fontSize: 16, fontWeight: "800", textAlign: "center" },
   body: { color: "rgba(255,255,255,.85)", fontSize: 12, lineHeight: 17, textAlign: "center" },
   button: { minHeight: 44, borderRadius: 999, backgroundColor: "#ffd400", alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
   buttonText: { color: "#111", fontWeight: "800", fontSize: 12 },
   pressed: { opacity: 0.72 },
-});
+}));

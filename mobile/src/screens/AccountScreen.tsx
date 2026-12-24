@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
@@ -17,7 +18,9 @@ import {
   usernameOf,
 } from "../components/AccountChrome";
 import { Toast } from "../components/Toast";
+import { HelpChat } from "../components/HelpChat";
 import { CurrencySelector } from "../currency";
+import { ThemeSelector } from "../themeMode";
 
 /**
  * Account (reference-video layout, ShopOn branding): black screen,
@@ -256,13 +259,17 @@ export function AccountScreen() {
           <MenuRow
             icon="☰"
             label="Preferences"
-            sub="Display currency"
+            sub="Theme and display currency"
             expanded={prefsOpen}
             last={!prefsOpen}
             onPress={() => setPrefsOpen((open) => !open)}
           />
           {prefsOpen ? (
             <View style={styles.prefsPanel}>
+              <View style={styles.prefsRow}>
+                <Text style={styles.prefsLabel}>Theme</Text>
+                <ThemeSelector />
+              </View>
               <View style={styles.prefsRow}>
                 <Text style={styles.prefsLabel}>Display currency (estimate)</Text>
                 <CurrencySelector dark />
@@ -365,8 +372,8 @@ export function AccountScreen() {
         >
           <Text style={styles.whitePillText}>Sign out</Text>
         </Pressable>
-        <Text style={{ color: acct.muted, fontSize: 10, textAlign: "center" }}>
-          ShopOn v1.0.6
+        <Text style={{ color: acct.muted, fontSize: 11, textAlign: "center" }}>
+          ShopOn v1.0.10
         </Text>
       </ScrollView>
       <InfoSheet
@@ -375,17 +382,18 @@ export function AccountScreen() {
         onClose={() => setSheet(null)}
       />
       <Toast message={toast?.message ?? null} toastKey={toast?.key} />
+      <HelpChat />
     </AccountShell>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   headerRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 6 },
   headerText: { flex: 1, gap: 2 },
   username: { color: acct.text, fontSize: 15, fontWeight: "800" },
   headerSub: { color: acct.muted, fontSize: 11 },
   viewProfilePill: {
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: 999,
     backgroundColor: "#ffffff",
     paddingHorizontal: 16,
@@ -424,7 +432,7 @@ const styles = StyleSheet.create({
   bannerSub: { color: acct.muted, fontSize: 11, lineHeight: 16, maxWidth: 280 },
   bannerButtons: { flexDirection: "row", gap: 10, marginTop: 4 },
   faqPill: {
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 999,
     backgroundColor: acct.greyPill,
     paddingHorizontal: 20,
@@ -433,7 +441,7 @@ const styles = StyleSheet.create({
   },
   faqText: { color: acct.text, fontSize: 12, fontWeight: "700" },
   getStartedPill: {
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: 999,
     backgroundColor: acct.yellow,
     paddingHorizontal: 20,
@@ -467,4 +475,4 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   whitePillText: { color: "#111111", fontSize: 13, fontWeight: "800" },
-});
+}));

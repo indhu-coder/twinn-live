@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -67,7 +68,7 @@ export function AddPaymentMethodScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   explainer: { color: acct.muted, fontSize: 12, lineHeight: 18 },
   noteCard: {
     backgroundColor: "rgba(255,212,0,.08)",
@@ -79,4 +80,4 @@ const styles = StyleSheet.create({
   },
   noteTitle: { color: acct.yellow, fontSize: 12, fontWeight: "800" },
   noteBody: { color: acct.muted, fontSize: 11, lineHeight: 16 },
-});
+}));

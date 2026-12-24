@@ -500,7 +500,7 @@ export function useAuctionSocket(
           // pinned card are the primary visuals; no duplicate toast.
           pushSystemChat(
             amount != null && (winner || message.has_winner === true)
-              ? `🏆 Sold to ${winner ?? "the winning buyer"} for ₹${(amount / 100).toLocaleString("en-IN")}`
+              ? `Sold to ${winner ?? "the winning buyer"} for ₹${(amount / 100).toLocaleString("en-IN")}`
               : "Auction ended — no bids",
             `sold-${String(endedId ?? "current")}`,
           );
@@ -565,8 +565,8 @@ export function useAuctionSocket(
         });
         pushSystemChat(
           giveawayWinnerName
-            ? `🎁 Giveaway "${title}" awarded to ${giveawayWinnerName}!`
-            : `🎁 Giveaway "${title}" awarded to a viewer!`,
+            ? `Giveaway "${title}" awarded to ${giveawayWinnerName}!`
+            : `Giveaway "${title}" awarded to a viewer!`,
           `giveaway-${title}-${String(message.winner_id ?? "")}-${String(message.id ?? message.giveaway_id ?? "")}`,
         );
         setSettlementEventSeq((seq) => seq + 1);
@@ -577,7 +577,7 @@ export function useAuctionSocket(
             ? message.title
             : "a Buy Now listing";
         pushSystemChat(
-          `🛍️ "${title}" bought${typeof message.quantity_remaining === "number" ? ` — ${message.quantity_remaining} left` : ""}`,
+          `"${title}" bought${typeof message.quantity_remaining === "number" ? ` — ${message.quantity_remaining} left` : ""}`,
           `buy-now-${String(message.item_id ?? title)}-${String(message.quantity_remaining ?? "")}-${Date.now()}`,
         );
         setSettlementEventSeq((seq) => seq + 1);

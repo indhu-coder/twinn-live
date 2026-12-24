@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
@@ -17,6 +17,8 @@ import { BottomTabBar } from "../components/BottomTabBar";
 import { formatPrice } from "../components/ItemGallery";
 import type { ShowItem } from "../components/ItemGallery";
 import { ShopOnLogo } from "../components/ShopOnLogo";
+import { ProductGridSkeleton } from "../components/Skeleton";
+import { HelpChat } from "../components/HelpChat";
 import { CurrencySelector, EstimateText } from "../currency";
 import { ItemImage } from "../components/ItemImage";
 import {
@@ -35,7 +37,7 @@ import {
 import type { DemoShow, ShowSummary } from "../shows";
 import { toggleSaved, useSaved } from "../saved";
 import { Toast } from "../components/Toast";
-import { colors, radii, spacing, typography } from "../theme";
+import { colors, radii, spacing, typography, themedStyles } from "../theme";
 
 function statusPill(show: ShowSummary): { label: string; live: boolean } {
   if (isShowLive(show))
@@ -64,6 +66,7 @@ export function HomeFeedScreen({
   initialCategory?: string;
 }) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const isSeller = user?.role === "seller";
   const [shows, setShows] = useState<ShowSummary[]>([]);
@@ -98,7 +101,7 @@ export function HomeFeedScreen({
       setError(
         reason instanceof Error
           ? reason.message
-          : "Unable to load shows. Is FastAPI running?",
+          : "Unable to load shows. Check your connection and retry.",
       );
     } finally {
       setLoading(false);
@@ -116,7 +119,7 @@ export function HomeFeedScreen({
       setDemoError(
         reason instanceof Error
           ? reason.message
-          : "Unable to load demo products. Is FastAPI running?",
+          : "Could not load products. Check your connection and retry.",
       );
     } finally {
       setDemoLoading(false);
@@ -214,7 +217,7 @@ export function HomeFeedScreen({
     <View style={styles.root}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={[styles.container, { paddingTop: Math.max(insets.top, spacing.lg) }]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
@@ -395,15 +398,12 @@ onPress: () => router.push("/notification-settings" as never),
         <View style={styles.productsCard}>
           {demoLoading && !demoShow ? (
             <>
-              <Text style={styles.sectionTitle}>Products in the demo show</Text>
-              <View style={styles.stateBox}>
-                <ActivityIndicator color={colors.brandYellow} />
-                <Text style={styles.stateText}>Loading products…</Text>
-              </View>
+              <Text style={styles.sectionTitle}>Products</Text>
+              <ProductGridSkeleton label="Loading products…" count={6} />
             </>
           ) : demoError && !demoShow ? (
             <>
-              <Text style={styles.sectionTitle}>Products in the demo show</Text>
+              <Text style={styles.sectionTitle}>Products</Text>
               <View style={styles.errorBox}>
                 <Text accessibilityRole="alert" style={styles.error}>
                   {demoError}
@@ -557,7 +557,7 @@ onPress: () => router.push("/notification-settings" as never),
                     {search.trim() ? ` for “${search.trim()}”` : ""}
                   </Text>
                   <Text style={styles.stateText}>
-                    Try another category, or show all products in the demo
+                    Try another category, or show all products
                     show.
                   </Text>
                   <Pressable
@@ -579,11 +579,11 @@ onPress: () => router.push("/notification-settings" as never),
           ) : null}
         </View>
 
-        {loading ? (
-          <View style={styles.stateBox}>
-            <ActivityIndicator color={colors.brandYellow} />
-            <Text style={styles.stateText}>Loading live shows…</Text>
-          </View>
+        {loading && visible.length === 0 ? (
+          <>
+            <Text style={styles.sectionTitle}>Live shows</Text>
+            <ProductGridSkeleton label="Loading live shows…" count={4} />
+          </>
         ) : null}
 
         {error ? (
@@ -730,21 +730,21 @@ onPress: () => router.push("/notification-settings" as never),
 
         {showFallback ? (
           <View style={styles.fallbackCard}>
-            <Text style={styles.sectionTitle}>Start with the demo</Text>
+            <Text style={styles.sectionTitle}>Start watching</Text>
             <Text style={styles.stateText}>
               {shows.length === 0 && !error
                 ? isSeller
-                  ? "No shows yet. Join the seeded demo show, or create your own in Seller Studio."
-                  : "No shows yet. Join the seeded demo show to see a live auction."
-                : "The feed could not load, but the demo walkthrough still works."}
+                  ? "No shows yet. Join the live show, or create your own in Seller Studio."
+                  : "No shows yet. Join the live show to see a live auction."
+                : "The feed could not load. Check your connection and retry."}
             </Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Join the seeded demo show"
+              accessibilityLabel="Join the live show"
               onPress={() => openShow("demo-show")}
               style={({ pressed }) => [styles.yellowButton, pressed && styles.pressed]}
             >
-              <Text style={styles.yellowButtonText}>Join demo show</Text>
+              <Text style={styles.yellowButtonText}>Join live show</Text>
             </Pressable>
             {isSeller ? (
               <Pressable
@@ -769,12 +769,13 @@ onPress: () => router.push("/notification-settings" as never),
         </Pressable>
       </ScrollView>
       <Toast message={toast?.message ?? null} toastKey={toast?.key} />
+      <HelpChat />
       <BottomTabBar active="home" dark />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   estimateDark: { color: colors.liveMuted },
   currencyRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
   currencyLabel: { color: colors.liveMuted, fontSize: 11 },
@@ -853,12 +854,14 @@ const styles = StyleSheet.create({
   sellBannerTitle: { color: colors.homeText, fontSize: 13, fontWeight: "700" },
   sellBannerSub: { color: colors.homeMuted, fontSize: 12, lineHeight: 18 },
   sellBannerButton: {
-    backgroundColor: colors.shopPink,
+    backgroundColor: colors.brandYellow,
     borderRadius: radii.pill,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
+    minHeight: 44,
+    justifyContent: "center",
   },
-  sellBannerButtonText: { color: colors.onAccent, fontWeight: "700" },
+  sellBannerButtonText: { color: colors.onYellow, fontSize: 13, fontWeight: "800" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   showCard: {
     flexGrow: 1,
@@ -898,7 +901,7 @@ const styles = StyleSheet.create({
   },
   avatarText: { color: colors.onYellow, fontSize: 11, fontWeight: "700" },
   sellerName: { flex: 1, color: colors.homeMuted, fontSize: 11, fontWeight: "700" },
-  showTitle: { color: colors.homeText, fontSize: 12, fontWeight: "700", lineHeight: 20 },
+  showTitle: { color: colors.homeText, fontSize: 13, fontWeight: "700", lineHeight: 17, minHeight: 34 },
   showMeta: { color: colors.homeMuted, fontSize: 11 },
   liveItem: { color: colors.live, fontSize: 11, fontWeight: "700" },
   stateBox: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xl },
@@ -914,7 +917,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  yellowButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "700" },
+  yellowButtonText: { color: colors.onYellow, fontSize: 13, fontWeight: "700" },
   blackButton: {
     minHeight: 52,
     borderRadius: radii.pill,
@@ -923,7 +926,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
   },
-  blackButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "700" },
+  blackButtonText: { color: colors.onYellow, fontSize: 13, fontWeight: "700" },
   errorBox: {
     borderWidth: 1,
     borderColor: colors.danger,
@@ -931,8 +934,8 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     backgroundColor: "rgba(220,38,38,.14)",
   },
-  error: { color: colors.danger, fontWeight: "700", lineHeight: 20 },
-  refresh: { alignItems: "center", paddingVertical: spacing.sm },
+  error: { color: "#fca5a5", fontWeight: "700", lineHeight: 20 },
+  refresh: { alignItems: "center", justifyContent: "center", minHeight: 44, paddingVertical: spacing.sm },
   refreshText: { color: colors.homeMuted, fontWeight: "700", fontSize: 12 },
   pressed: { opacity: 0.75 },
   productsSub: { color: colors.homeMuted, fontSize: 12 },
@@ -948,7 +951,7 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
   },
   productTileLive: { borderColor: colors.live, borderWidth: 2 },
-  productPrice: { color: colors.brandYellow, fontSize: 12, fontWeight: "700" },
+  productPrice: { color: colors.brandYellow, fontSize: 13, fontWeight: "700" },
   iconRow: { flexDirection: "row", gap: spacing.sm },
   iconButton: { flex: 1, minHeight: 48, borderRadius: radii.pill, borderWidth: 1, borderColor: colors.homeBorder, backgroundColor: colors.homeSurfaceRaised, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   iconButtonText: { color: colors.brandYellow, fontSize: 13, fontWeight: "700" },
@@ -958,7 +961,7 @@ const styles = StyleSheet.create({
   clearButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.brandYellow, alignItems: "center", justifyContent: "center" },
   clearButtonText: { color: colors.onYellow, fontSize: 14, fontWeight: "700", lineHeight: 24 },
   resultCount: { color: colors.homeMuted, fontSize: 11, fontWeight: "700" },
-  saveOverlay: { position: "absolute", top: 6, right: 6, width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(0,0,0,.45)", alignItems: "center", justifyContent: "center" },
+  saveOverlay: { position: "absolute", top: 4, right: 4, width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(0,0,0,.62)", alignItems: "center", justifyContent: "center" },
   saveOverlayText: { color: colors.shopPink, fontSize: 13, fontWeight: "700" },
   tagRow: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
   tag: { backgroundColor: colors.homeSurfaceRaised, borderRadius: radii.pill, paddingHorizontal: 7, paddingVertical: 2 },
@@ -978,7 +981,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   searchIcon: { color: colors.homeMuted, fontSize: 13, fontWeight: "700" },
-  searchPillInput: { flex: 1, minWidth: 0, color: colors.homeText, fontSize: 12, paddingVertical: 10 },
+  searchPillInput: { flex: 1, minWidth: 0, color: colors.homeText, fontSize: 16, paddingVertical: 10 },
   topIcon: {
     width: 44,
     height: 44,
@@ -1017,6 +1020,6 @@ const styles = StyleSheet.create({
   categoryIcon: { color: colors.brandYellow, fontSize: 16, fontWeight: "700", height: 44, lineHeight: 44 },
   categoryLabel: { color: colors.homeText, fontSize: 11, fontWeight: "700", textAlign: "center", lineHeight: 14 },
   categoryLabelSelected: { color: colors.brandYellow },
-  categoryLive: { color: colors.live, fontSize: 10, fontWeight: "700" },
-  categoryCount: { color: colors.homeMuted, fontSize: 10, fontWeight: "700" },
-});
+  categoryLive: { color: "#ff6b5e", fontSize: 11, fontWeight: "700" },
+  categoryCount: { color: colors.homeMuted, fontSize: 11, fontWeight: "700" },
+}));

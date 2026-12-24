@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -14,6 +15,7 @@ import {
 } from "../components/AccountChrome";
 import type { AccountAddress } from "../components/AccountChrome";
 import { Toast } from "../components/Toast";
+import { ListRowsSkeleton } from "../components/Skeleton";
 
 /**
  * Addresses: saved shipping/return addresses from
@@ -75,7 +77,9 @@ export function AddressesScreen() {
     <AccountShell>
       <ScreenHeader title="Addresses" />
       <ScrollView style={acctStyles.scroll} contentContainerStyle={acctStyles.container}>
-        {loading ? <Text style={styles.loading}>Loading addresses…</Text> : null}
+        {loading && addresses.length === 0 ? (
+          <ListRowsSkeleton label="Loading addresses…" count={3} thumb={false} />
+        ) : null}
 
         {!loading && error ? (
           <View style={acctStyles.empty}>
@@ -157,7 +161,7 @@ export function AddressesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   loading: { color: acct.muted, fontSize: 11, textAlign: "center", paddingVertical: 24 },
   retryPill: {
     minHeight: 40,
@@ -201,4 +205,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   addPillText: { color: acct.onYellow, fontSize: 13, fontWeight: "800" },
-});
+}));

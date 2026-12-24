@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors } from "../theme";
+import { colors, getThemeMode, themedStyles } from "../theme";
 
 /**
  * ShopOn logo mark, recreated with plain views from the user's logo:
@@ -114,10 +114,10 @@ export const ShopOnLogoMark = ShopOnLogo;
 
 export function ShopOnWordmark({
   size = 44,
-  onDark = false,
+  onDark = null,
 }: {
   size?: number;
-  onDark?: boolean;
+  onDark?: boolean | null;
 }) {
   return (
     <Text
@@ -126,7 +126,7 @@ export function ShopOnWordmark({
         fontSize: size,
         fontWeight: "900",
         letterSpacing: -1,
-        color: onDark ? "#ffffff" : colors.shopNavy,
+        color: (onDark ?? getThemeMode() === "dark") ? "#ffffff" : colors.shopNavy,
       }}
     >
       Shop<Text style={{ color: colors.shopPink }}>On</Text>
@@ -134,7 +134,7 @@ export function ShopOnWordmark({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   mark: {
     backgroundColor: colors.shopPink,
     overflow: "hidden",
@@ -163,4 +163,4 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-});
+}));

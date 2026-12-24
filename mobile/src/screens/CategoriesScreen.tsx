@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,16 +7,18 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BottomTabBar } from "../components/BottomTabBar";
 import { ItemImage } from "../components/ItemImage";
+import { CategoryGridSkeleton } from "../components/Skeleton";
 import {
   categorySummaries,
   fetchDemoShow,
   fetchShows,
 } from "../shows";
 import type { DemoShow, ShowSummary } from "../shows";
-import { colors, radii, spacing, typography } from "../theme";
+import { colors, radii, spacing, typography, themedStyles } from "../theme";
 
 /**
  * Category grid derived from actual products and shows: a tile only
@@ -28,6 +29,7 @@ import { colors, radii, spacing, typography } from "../theme";
  */
 export function CategoriesScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [shows, setShows] = useState<ShowSummary[]>([]);
   const [demoShow, setDemoShow] = useState<DemoShow | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,7 +86,7 @@ export function CategoriesScreen() {
 
   return (
     <View style={styles.root}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+      <ScrollView style={styles.scroll} contentContainerStyle={[styles.container, { paddingTop: Math.max(insets.top, spacing.lg) }]}>
         <Text style={styles.eyebrow}>BROWSE</Text>
         <Text style={styles.heading}>Categories</Text>
         <Text style={styles.subheading}>
@@ -103,16 +105,13 @@ export function CategoriesScreen() {
             style={({ pressed }) => [styles.blackButton, pressed && styles.pressed]}
           >
             <Text style={styles.blackButtonText}>
-              ▶ Watch live feed — scroll shows full-page
+              Watch live feed
             </Text>
           </Pressable>
         ) : null}
 
         {loading && summaries.length === 0 ? (
-          <View style={styles.stateBox}>
-            <ActivityIndicator color={colors.brandYellow} />
-            <Text style={styles.stateText}>Loading categories…</Text>
-          </View>
+          <CategoryGridSkeleton label="Loading categories…" count={6} />
         ) : null}
 
         {error ? (
@@ -202,7 +201,7 @@ export function CategoriesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.homeBackground },
   scroll: { flex: 1 },
   container: {
@@ -210,15 +209,16 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 430,
     alignSelf: "center",
-    padding: spacing.xl,
+    padding: spacing.lg,
     gap: spacing.md,
   },
   eyebrow: { ...typography.eyebrow, color: colors.brandYellow },
-  heading: { color: colors.homeText, fontSize: 20, fontWeight: "800", lineHeight: 24 },
+  heading: { color: colors.homeText, fontSize: 17, fontWeight: "800", lineHeight: 21 },
   subheading: { color: colors.homeMuted, fontSize: 12, lineHeight: 16, marginBottom: spacing.sm },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   tile: {
-    flexBasis: "48.5%",
+    flexBasis: "47.5%",
+    flexGrow: 1,
     maxWidth: "48.5%",
     borderWidth: 1,
     borderColor: colors.homeBorder,
@@ -227,13 +227,13 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     gap: 4,
   },
-  tileTitle: { flex: 1, color: colors.homeText, fontSize: 12, fontWeight: "700" },
-  tileMeta: { color: colors.homeMuted, fontSize: 11, fontWeight: "700" },
+  tileTitle: { flex: 1, color: colors.homeText, fontSize: 13, lineHeight: 17, fontWeight: "700" },
+  tileMeta: { color: colors.homeMuted, fontSize: 12, fontWeight: "700" },
   tileCover: { color: colors.homeMuted, fontSize: 11 },
   stateBox: { alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xl },
   stateTitle: { color: colors.homeText, fontSize: 13, fontWeight: "800" },
   stateText: { color: colors.homeMuted, lineHeight: 20, textAlign: "center" },
-  error: { color: colors.danger, fontWeight: "700", lineHeight: 20, textAlign: "center" },
+  error: { color: "#fca5a5", fontWeight: "700", lineHeight: 20, textAlign: "center" },
   blackButton: {
     minHeight: 52,
     borderRadius: radii.pill,
@@ -242,9 +242,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
   },
-  blackButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "700" },
+  blackButtonText: { color: colors.onYellow, fontSize: 13, fontWeight: "700" },
   pressed: { opacity: 0.75 },
   tileTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
   livePill: { backgroundColor: colors.live, borderRadius: radii.pill, paddingHorizontal: 8, paddingVertical: 3 },
-  livePillText: { color: colors.onAccent, fontSize: 10, fontWeight: "700" },
-});
+  livePillText: { color: colors.onAccent, fontSize: 11, fontWeight: "700" },
+}));

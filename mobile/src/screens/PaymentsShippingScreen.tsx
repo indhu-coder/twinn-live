@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -116,7 +117,7 @@ export function PaymentsShippingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   explainer: { color: acct.muted, fontSize: 12, lineHeight: 18 },
   demoCard: {
     flexDirection: "row",
@@ -166,4 +167,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   ghostPillText: { color: acct.text, fontSize: 12, fontWeight: "700" },
-});
+}));

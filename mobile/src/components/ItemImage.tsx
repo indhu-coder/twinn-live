@@ -3,7 +3,7 @@ import { Image, StyleSheet, Text, View } from "react-native";
 import type { ImageStyle, StyleProp, ViewStyle } from "react-native";
 
 import { getApiBaseUrl } from "../api";
-import { colors, radii } from "../theme";
+import { colors, radii, themedStyles } from "../theme";
 
 type Props = {
   imageUrl?: string | null;
@@ -54,7 +54,7 @@ export function ItemImage({ imageUrl, title, style, height = 140, square = false
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   image: {
     width: "100%",
     borderRadius: radii.md,
@@ -84,4 +84,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   placeholderHint: { color: colors.muted, fontSize: 11 },
-});
+}));

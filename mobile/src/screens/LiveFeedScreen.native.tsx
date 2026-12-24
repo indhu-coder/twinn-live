@@ -7,7 +7,7 @@ import type {
 } from "react-native";
 import { useRouter } from "expo-router";
 
-import { colors } from "../theme";
+import { colors, themedStyles } from "../theme";
 import { useLiveFeed } from "../hooks/useLiveFeed";
 import type { FeedPage } from "../hooks/useLiveFeed";
 import { LiveFeedChrome, LiveFeedState } from "../components/LiveFeedChrome";
@@ -141,6 +141,6 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.liveBackground },
-});
+}));

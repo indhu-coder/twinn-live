@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { useCallback, useEffect, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -15,6 +16,7 @@ import {
 } from "../components/AccountChrome";
 import { ItemImage } from "../components/ItemImage";
 import { Toast } from "../components/Toast";
+import { ProductGridSkeleton } from "../components/Skeleton";
 
 type ProfileItem = {
   id: string;
@@ -304,7 +306,15 @@ export function ProfileScreen() {
             ))}
           </View>
 
-          {loading ? <Text style={styles.loading}>Loading profile…</Text> : null}
+          {loading ? (
+            <View style={styles.skeletonWrap}>
+              <ProductGridSkeleton
+                label="Loading profile…"
+                count={4}
+                imageHeight={110}
+              />
+            </View>
+          ) : null}
 
           {!loading && tab === "Shop" ? (
             profile.items.length > 0 ? (
@@ -403,7 +413,7 @@ export function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   container: { width: "100%", maxWidth: 430, alignSelf: "center", paddingBottom: 24 },
   cover: { height: 118, backgroundColor: "#1c1a12", overflow: "hidden" },
   coverImage: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, width: "100%", height: "100%" },
@@ -481,6 +491,7 @@ const styles = StyleSheet.create({
   tabUnderline: { height: 2, width: "70%", borderRadius: 1, backgroundColor: "transparent" },
   tabUnderlineOn: { backgroundColor: acct.yellow },
   loading: { color: acct.muted, fontSize: 11, textAlign: "center", paddingVertical: 24 },
+  skeletonWrap: { paddingTop: 14 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 12, paddingTop: 14 },
   gridCard: {
     width: "47.5%",
@@ -510,4 +521,4 @@ const styles = StyleSheet.create({
   showTitle: { color: acct.text, fontSize: 13, fontWeight: "700" },
   showSub: { color: acct.muted, fontSize: 11, textTransform: "capitalize" },
   chevron: { color: acct.faint, fontSize: 16, fontWeight: "700" },
-});
+}));

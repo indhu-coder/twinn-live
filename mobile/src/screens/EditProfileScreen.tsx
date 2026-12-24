@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { useEffect, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -257,7 +258,7 @@ export function EditProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   container: {
     width: "100%",
     maxWidth: 430,
@@ -335,4 +336,4 @@ const styles = StyleSheet.create({
   },
   avatarCameraGlyph: { color: acct.onYellow, fontSize: 12, fontWeight: "800" },
   avatarHint: { flex: 1, color: acct.muted, fontSize: 11, lineHeight: 16, paddingTop: 30 },
-});
+}));

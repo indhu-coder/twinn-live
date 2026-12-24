@@ -1,55 +1,64 @@
-# ShopOn v1.0.6 — Expo SDK 54 upgrade + iOS Safari camera fixes
+# ShopOn v1.0.10 — skeleton screens + ShopOn Assistant chatbot (apply this one)
 
-Supersedes v1.0.5 package. Unzip over D:\Twinn.live\whatnot-commercial, replace all.
+Supersedes v1.0.9. Frontend only — no backend change, no migration.
+Address/category recommendations, dark/light themes, custom branded
+loader and all flows preserved.
 
-## Why
-APK camera still closed the app on CMF Phone 1 / Android 16 (Expo SDK 52 / RN 0.76
-predates Android 16 + 16 KB page readiness). Netlify link worked on desktop browser
-but not iPhone.
+## What changed
+- Professional skeleton screens: grey placeholder shapes matching the
+  real layout, so content replaces them with no layout shift.
+  - Home: product tiles (6) + live-show cards (4) while loading.
+  - Categories: category tiles (6).
+  - Activity: Purchases / Bids / Sales list rows (4).
+  - Account: Addresses list rows (3), Profile shop grid (4).
+  - Seller Studio: listings queue rows (4) on first load,
+    shipping settings rows (2); post-show Orders rows (3).
+- Theme-aware: dark grey shapes on black, light grey on white.
+  Subtle shimmer pulse; static if the phone/browser asks for
+  reduced motion. Screen readers hear one "Loading …" message,
+  never the grey shapes.
+- Branded ShopOn loader stays for splash, live feed and buttons
+  (login / bid / Go Live) — skeletons are only for lists/grids.
+- Refresh/polling never flashes skeletons over existing content;
+  they show only on first load with nothing on screen yet.
+- ShopOn Assistant chatbot: floating yellow Help button on Home and
+  Account opens a chat sheet (dark/light, sleek fonts). Rule-based
+  local answers — free, no API key, honestly labelled automated
+  help, not a human / general AI. Covers bidding, selling & Go Live,
+  camera, giveaways, shipping, account, themes, currency, orders.
+  Quick-reply chips, typing indicator, and product recommendations
+  from the current demo catalog (try "Recommend sneakers" or
+  "Products under ₹1,000") as tappable cards opening the live show.
+- Footer ShopOn v1.0.10, versionCode/buildNumber 11.
 
-## Changes
-- Expo SDK 52 -> 54, React Native 0.76.9 -> 0.81.5, React 18.3.1 -> 19.1.0,
-  expo-router 4 -> 6, reanimated 3 -> 4.1 + react-native-worklets, gesture-handler
-  2.28, screens 4.16, safe-area 5.6, image-picker 17, constants 18, linking 8,
-  react-native-web 0.21, TypeScript 5.9. New Architecture explicitly on.
-- LiveKit trio unchanged coherent: @livekit/react-native 2.12.0, expo-plugin 1.1.0,
-  webrtc 144.1.2, livekit-client 2.26.3. @config-plugins/react-native-webrtc
-  10.0.0 -> 13.0.0 (the SDK 54-matching version).
-- EAS/Netlify Node 20.18/20 -> 22 (SDK 54 needs Node >= 20.19.4).
-- Version 1.0.6, Android versionCode 7, iOS buildNumber 7, footer "ShopOn v1.0.6".
-- iOS Safari web camera: publish H.264 instead of VP8 default (Safari decode),
-  adaptiveStream off (hidden video element kept the track paused on iOS),
-  playsinline/webkit-playsinline attributes set on attach, audio element no
-  longer display:none, buyer failure now shows error + diagnostics + Reconnect,
-  in-app-browser (WhatsApp/Instagram) camera-blocked message tells user to
-  open in Safari.
-
-## IMPORTANT Netlify iPhone step (separate from code)
-twinn-live.netlify.app still returns 401 Private from outside. Desktop works
-because that browser is logged into Netlify; iPhone is not. Fix:
-Netlify project -> Project configuration -> General -> Visitor access ->
-Project visibility -> Public. Then Deploys -> Clear cache and deploy.
-iPhone: open link in Safari (not WhatsApp/Instagram built-in browser),
-allow camera for seller; buyer needs no camera permission.
-
-## Apply / build
-git status should show exactly these modified files, no .env:
-APPLY-THIS-ONE.md, netlify.toml, mobile/app.json, mobile/eas.json,
-mobile/package.json, mobile/package-lock.json, mobile/tsconfig.json,
-mobile/src/components/LiveCamera.web.tsx, mobile/src/screens/AccountScreen.tsx
-Commit, push. Railway unchanged (backend untouched). Netlify redeploys web.
-APK:
-  cd D:\Twinn.live\whatnot-commercial\mobile
-  npm install --legacy-peer-deps
-  eas build --platform android --profile preview
-Uninstall old ShopOn, install new, footer must read ShopOn v1.0.6.
-Test order: buyer product tap -> room/bid/chat -> Watch seller video;
-seller Go Live -> Allow camera -> Live to buyers; mobile data Wi-Fi off.
-
-## Honest limits
-Verified remotely: clean install, tsc (only pre-existing LiveFeedScreen
-platform-module error), Expo web export, Android prebuild config generation.
-Native camera crash cannot be verified from here. If v1.0.6 still closes on
-camera tap, capture: exact tap, adb shell getconf PAGE_SIZE, and
-adb logcat FATAL/SIGSEGV lines. Next step then is LiveKit 3.x / webrtc 150
-trio upgrade together (never webrtc alone).
+## Apply
+1. Unzip over `D:\Twinn.live\whatnot-commercial`, replace files.
+2. `git status --short` — expect changed: `APPLY-THIS-ONE.md`,
+   `mobile/app.json`, `mobile/src/theme.ts`,
+   `mobile/src/components/Skeleton.tsx` (new),
+   `mobile/src/components/HelpChat.tsx` (new),
+   `mobile/src/helpBot.ts` (new),
+   `mobile/src/screens/HomeFeedScreen.tsx`,
+   `mobile/src/screens/CategoriesScreen.tsx`,
+   `mobile/src/screens/ActivityScreen.tsx`,
+   `mobile/src/screens/AddressesScreen.tsx`,
+   `mobile/src/screens/ProfileScreen.tsx`,
+   `mobile/src/screens/SellerStudioScreen.tsx`,
+   `mobile/src/screens/PostShowOrdersScreen.tsx`,
+   `mobile/src/screens/AccountScreen.tsx`.
+   Plus any v1.0.9 files not yet committed. No `.env`,
+   no dump.rdb / celerybeat files.
+3. Commit, push. No Railway change needed (frontend only).
+   Netlify builds are stopped to save credits — manual deploy
+   only when demoing the iPhone link.
+4. Browser verify (dark + light, hard-refresh / slow network):
+   Home grey tiles → products with no jump; Categories tiles;
+   Activity Purchases rows; Account → Addresses rows;
+   Seller Studio → Listings queue rows. Splash + login/bid
+   buttons still show the ShopOn branded loader.
+   Tap Help (Home + Account): chips answer, typing dots show,
+   "Recommend sneakers" cards tap into the live show.
+5. APK: `cd mobile`, `npm install --legacy-peer-deps`,
+   `eas build --platform android --profile preview`, uninstall
+   old, footer v1.0.10, check skeletons, Help chat + buyer Watch /
+   seller Allow camera still work.

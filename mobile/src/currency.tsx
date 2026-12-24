@@ -23,7 +23,8 @@ import {
   isCurrencyCode,
   type CurrencyCode,
 } from "./currencyCore";
-import { colors } from "./theme";
+import { colors, themedStyles } from "./theme";
+import { useTheme } from "./themeMode";
 
 export { estimateLabel, RATES_DATE };
 export type { CurrencyCode };
@@ -107,8 +108,10 @@ export function EstimateText({
 }
 
 /** Currency picker button + sheet, used in live room and Account. */
-export function CurrencySelector({ dark = false }: { dark?: boolean }) {
+export function CurrencySelector({ dark: darkProp = false }: { dark?: boolean }) {
   const { currency, setCurrency } = useCurrency();
+  const { mode } = useTheme();
+  const dark = mode === "dark" && darkProp;
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -161,11 +164,11 @@ export function CurrencySelector({ dark = false }: { dark?: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   pressed: { opacity: 0.72 },
-  estimate: { color: colors.textSecondary, fontSize: 10, lineHeight: 13 },
+  estimate: { color: colors.textSecondary, fontSize: 11, lineHeight: 14 },
   selector: {
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
@@ -206,4 +209,4 @@ const styles = StyleSheet.create({
   rowCode: { color: colors.text, fontSize: 13, fontWeight: "700", width: 44 },
   rowLabel: { color: colors.text, fontSize: 13, flex: 1 },
   check: { color: colors.text, fontSize: 14, fontWeight: "700" },
-});
+}));

@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { colors, radii, spacing, typography } from "../theme";
+import { colors, radii, spacing, typography, themedStyles } from "../theme";
 import { ItemImage } from "./ItemImage";
 import { EstimateText } from "../currency";
 
@@ -422,7 +422,7 @@ export function ItemGallery({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   window: { gap: spacing.sm },
   heading: { ...typography.sectionTitle },
   subheading: { ...typography.caption },
@@ -500,4 +500,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   saveButtonText: { color: colors.text, fontWeight: "700", fontSize: 12 },
-});
+}));

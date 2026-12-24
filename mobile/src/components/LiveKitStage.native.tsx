@@ -11,7 +11,7 @@ livekitRN.registerGlobals();
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Track } = require("livekit-client") as typeof import("livekit-client");
 
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 import { fullErrorText } from "../livekitDiagnostics";
 
 /**
@@ -127,7 +127,7 @@ export default function LiveKitStage({ serverUrl, token, role, setupMode, micGra
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   video: { position: "absolute", width: "100%", height: "100%" },
   videoFallback: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.liveBackground },
   fallbackText: { position: "absolute", top: 210, left: 24, right: 76, color: colors.liveText, fontSize: 12, fontWeight: "700", textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 4 },
@@ -140,4 +140,4 @@ const styles = StyleSheet.create({
   streamButton: { minHeight: 44, borderRadius: radii.pill, backgroundColor: colors.liveOverlay, borderWidth: 1, borderColor: colors.liveBorder, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   streamButtonText: { color: colors.liveText, fontWeight: "700", fontSize: 12 },
   pressed: { opacity: 0.72 },
-});
+}));

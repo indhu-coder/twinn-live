@@ -6,7 +6,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider } from "../src/auth";
 import { CurrencyProvider } from "../src/currency";
-import { appLayout, colors } from "../src/theme";
+import { ThemeProvider, useTheme } from "../src/themeMode";
+import { appLayout, colors, themedStyles } from "../src/theme";
 import { ShopOnSplash } from "../src/components/ShopOnSplash";
 import { StyleSheet, View } from "react-native";
 
@@ -27,7 +28,8 @@ if (Platform.OS === "web") {
   };
 }
 
-export default function RootLayout() {
+function ThemedShell() {
+  const { mode } = useTheme();
   // Opening splash on cold open only: this layout mounts once per
   // app launch, so navigation never replays it.
   const [splashDone, setSplashDone] = useState(false);
@@ -46,6 +48,7 @@ export default function RootLayout() {
             <View pointerEvents="none" style={styles.backdropShade} />
             <View style={styles.column}>
           <Stack
+            key={mode}
             screenOptions={{
               headerStyle: { backgroundColor: colors.brandYellow },
               headerTintColor: colors.text,
@@ -84,7 +87,15 @@ export default function RootLayout() {
   );
 }
 
-const styles = StyleSheet.create({
+export default function RootLayout() {
+  return (
+    <ThemeProvider>
+      <ThemedShell />
+    </ThemeProvider>
+  );
+}
+
+const styles = themedStyles(() => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: colors.appBackdrop,
@@ -120,4 +131,4 @@ const styles = StyleSheet.create({
     elevation: 4,
     overflow: "hidden",
   },
-});
+}));

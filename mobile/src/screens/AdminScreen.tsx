@@ -15,7 +15,7 @@ import { Avatar } from "../components/Avatar";
 import { BottomTabBar } from "../components/BottomTabBar";
 import { Toast } from "../components/Toast";
 import { EstimateText } from "../currency";
-import { card, colors, radii, spacing, typography } from "../theme";
+import { card, colors, radii, spacing, typography, themedStyles } from "../theme";
 
 type Stats = {
   users: number;
@@ -213,7 +213,7 @@ export function AdminScreen() {
         {error ? (
           <View style={styles.sectionCard}>
             <Text accessibilityRole="alert" style={styles.error}>
-              {error}. Is FastAPI running with the admin update applied?
+              {error}. Check your connection and retry.
             </Text>
           </View>
         ) : null}
@@ -235,7 +235,7 @@ export function AdminScreen() {
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Demo show</Text>
           <Text style={styles.body}>
-            Refresh the seeded demo: 10 items back to draft, orders and
+            Refresh the demo catalogue: products back to draft, orders and
             bids cleared. Non-demo shows are never touched.
           </Text>
           <Pressable
@@ -427,7 +427,7 @@ export function AdminScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   scroll: { flex: 1 },
   container: {
@@ -435,16 +435,16 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 430,
     alignSelf: "center",
-    padding: spacing.xl,
+    padding: spacing.lg,
     gap: spacing.md,
   },
   eyebrow: { ...typography.eyebrow },
   heading: { ...typography.heading },
   profileCard: { ...card, flexDirection: "row", alignItems: "center", gap: spacing.md },
   profileText: { flex: 1, gap: 2, minWidth: 0 },
-  profileName: { color: colors.text, fontSize: 12, fontWeight: "700" },
+  profileName: { color: colors.text, fontSize: 13, fontWeight: "700" },
   muted: { color: colors.muted, fontSize: 11, lineHeight: 16 },
-  body: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
+  body: { color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18 },
   sectionCard: { ...card, gap: spacing.sm },
   sectionTitle: { ...typography.sectionTitle },
@@ -467,7 +467,7 @@ const styles = StyleSheet.create({
   },
   actionRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: 4 },
   smallButton: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: radii.pill,
     borderWidth: 1,
     borderColor: colors.borderStrong,
@@ -475,16 +475,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 14,
   },
-  smallButtonText: { color: colors.text, fontSize: 11, fontWeight: "700" },
+  smallButtonText: { color: colors.text, fontSize: 12, fontWeight: "700" },
   dangerButton: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: radii.pill,
     backgroundColor: colors.danger,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 14,
   },
-  dangerButtonText: { color: colors.onAccent, fontSize: 11, fontWeight: "700" },
+  dangerButtonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
   blackButton: {
     minHeight: 48,
     borderRadius: radii.pill,
@@ -493,6 +493,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
   },
-  blackButtonText: { color: colors.onAccent, fontSize: 12, fontWeight: "700" },
+  blackButtonText: { color: colors.onAccent, fontSize: 13, fontWeight: "700" },
   pressed: { opacity: 0.75 },
-});
+}));

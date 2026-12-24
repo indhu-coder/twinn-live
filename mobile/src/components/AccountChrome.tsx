@@ -1,3 +1,5 @@
+import { getThemeMode, themedStyles } from "../theme";
+import { useTheme } from "../themeMode";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
@@ -12,7 +14,7 @@ import { BottomTabBar } from "./BottomTabBar";
  * frames): #111 background, #161616 cards, compact 11-13px type,
  * yellow accents, phone-width column, dark bottom tabs.
  */
-export const acct = {
+const acctDark = {
   bg: "#111111",
   card: "#161616",
   cardRaised: "#1e1e1e",
@@ -25,6 +27,26 @@ export const acct = {
   greyPill: "#2a2a2a",
   danger: "#ff6b5e",
 } as const;
+const acctLight: Record<keyof typeof acctDark, string> = {
+  bg: "#ffffff",
+  card: "#ffffff",
+  cardRaised: "#f6f6f3",
+  border: "#e8e8e3",
+  text: "#111111",
+  muted: "#666666",
+  faint: "#8a8a8a",
+  yellow: "#ffd400",
+  onYellow: "#111111",
+  greyPill: "#eeeeea",
+  danger: "#dc2626",
+};
+export const acct = new Proxy(acctDark, {
+  get(_target, prop: string) {
+    return (getThemeMode() === "dark" ? acctDark : acctLight)[
+      prop as keyof typeof acctDark
+    ];
+  },
+}) as typeof acctDark;
 
 /** Public handle shown in the header/profile: stored username, else
  * the email prefix (matches the backend fallback), else display name. */
@@ -94,10 +116,11 @@ export function useAccountToast(): [ToastState, (message: string) => void] {
 /** Screen shell: black bg, safe-area top padding, dark bottom tabs. */
 export function AccountShell({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
+  useTheme();
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {children}
-      <BottomTabBar active="account" dark />
+      <BottomTabBar active="account" />
     </View>
   );
 }
@@ -316,7 +339,7 @@ export function InfoSheet({
   );
 }
 
-export const acctStyles = StyleSheet.create({
+export const acctStyles = themedStyles(() => StyleSheet.create({
   scroll: { flex: 1 },
   container: {
     width: "100%",
@@ -345,9 +368,9 @@ export const acctStyles = StyleSheet.create({
   emptyTitle: { color: acct.text, fontSize: 13, fontWeight: "700" },
   emptyBody: { color: acct.muted, fontSize: 11, lineHeight: 16, textAlign: "center" },
   pressed: { opacity: 0.72 },
-});
+}));
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: acct.bg },
   pressed: { opacity: 0.72 },
   header: {
@@ -460,4 +483,4 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   sheetButtonText: { color: acct.onYellow, fontSize: 13, fontWeight: "800" },
-});
+}));

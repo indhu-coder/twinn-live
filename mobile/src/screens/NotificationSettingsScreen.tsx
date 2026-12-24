@@ -1,3 +1,4 @@
+import { themedStyles } from "../theme";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -236,7 +237,7 @@ export function NotificationSettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   pushCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -267,4 +268,4 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   saveText: { color: acct.onYellow, fontSize: 13, fontWeight: "800" },
-});
+}));

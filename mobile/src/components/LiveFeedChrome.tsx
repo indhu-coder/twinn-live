@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
+import { BrandLoader } from "./ShopOnLoader";
 
 /**
  * Immersive feed chrome: back-to-products button only (bottom tabs
@@ -38,6 +39,13 @@ export function LiveFeedState({
   onRetry?: () => void;
   onBack: () => void;
 }) {
+  if (!onRetry && message.toLowerCase().includes("loading")) {
+    return (
+      <View style={styles.stateRoot}>
+        <BrandLoader label={message} />
+      </View>
+    );
+  }
   return (
     <View style={styles.stateRoot}>
       <Text style={styles.stateText}>{message}</Text>
@@ -63,7 +71,7 @@ export function LiveFeedState({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   // Zone: back chevron top-right corner (seller identity owns
   // top-left, viewer pill sits left of the chevron). No page
   // indicator anywhere.
@@ -124,4 +132,4 @@ const styles = StyleSheet.create({
   },
   stateGhostText: { color: colors.liveText, fontSize: 12, fontWeight: "700" },
   pressed: { opacity: 0.72 },
-});
+}));

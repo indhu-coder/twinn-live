@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 
 import { useAuth } from "../auth";
-import { card, colors, radii, spacing, typography } from "../theme";
+import { card, colors, radii, spacing, typography, themedStyles } from "../theme";
 import { BottomTabBar } from "./BottomTabBar";
 
 /**
@@ -55,7 +55,7 @@ export function SellerOnly({ children }: { children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   container: {
     flexGrow: 1,
@@ -86,4 +86,4 @@ const styles = StyleSheet.create({
   },
   yellowButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "700" },
   pressed: { opacity: 0.75 },
-});
+}));

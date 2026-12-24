@@ -9,12 +9,13 @@ import {
   View,
 } from "react-native";
 
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 import { apiRequest } from "../api";
 import { useAuth } from "../auth";
 import { Avatar } from "./Avatar";
 import { ItemImage } from "./ItemImage";
 import type { ChatMessage } from "../hooks/useAuctionSocket";
+import { ButtonLoader } from "./ShopOnLoader";
 
 /**
  * Shared immersive live-room chrome (web + native parity): right-side
@@ -686,6 +687,13 @@ export function LiveBidBar({
   onBid: () => void;
   onCustom: () => void;
 }) {
+  const [sending, setSending] = useState(false);
+  useEffect(() => setSending(false), [bidLabel, state]);
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setTimeout(() => setSending(false), 4000);
+    return () => clearTimeout(timer);
+  }, [sending]);
   return (
     <View style={styles.bidBarWrap}>
       {winningName ? (
@@ -724,12 +732,23 @@ export function LiveBidBar({
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={bidLabel}
-            onPress={onBid}
-            style={({ pressed }) => [styles.bigBidButton, pressed && styles.pressed]}
+            accessibilityLabel={sending ? "Sending bid" : bidLabel}
+            accessibilityState={{ disabled: sending, busy: sending }}
+            disabled={sending}
+            onPress={() => {
+              setSending(true);
+              onBid();
+            }}
+            style={({ pressed }) => [
+              styles.bigBidButton,
+              sending && styles.bidSending,
+              pressed && styles.pressed,
+            ]}
           >
+            {sending ? <ButtonLoader color={colors.onYellow} /> : null}
             <Text numberOfLines={1} style={styles.bigBidText}>
-              {bidLabel} <Text style={styles.bigBidArrows}>»</Text>
+              {sending ? "Sending bid…" : bidLabel}{" "}
+              {!sending ? <Text style={styles.bigBidArrows}>»</Text> : null}
             </Text>
             {estimateLabel ? (
               <Text numberOfLines={1} style={styles.bidEstimate}>
@@ -755,7 +774,7 @@ export function LiveBottomGradient() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   estimateText: { color: "rgba(255,255,255,.72)", fontSize: 10, lineHeight: 12, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   bidEstimate: { color: colors.onYellow, fontSize: 10, lineHeight: 12, opacity: 0.75 },
   pressed: { opacity: 0.72 },
@@ -977,7 +996,8 @@ const styles = StyleSheet.create({
   bidRow: { flexDirection: "row", gap: 10 },
   customButton: { flex: 0.86, height: 50, borderRadius: 25, backgroundColor: "rgba(105,105,108,.45)", alignItems: "center", justifyContent: "center" },
   customButtonText: { color: colors.liveText, fontSize: 13, fontWeight: "700" },
+  bidSending: { opacity: 0.82, flexDirection: "row", gap: 8 },
   bigBidButton: { flex: 1.28, height: 50, borderRadius: 25, backgroundColor: colors.yellow, borderWidth: 2, borderColor: "rgba(255,214,10,.95)", alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md, shadowColor: "#000000", shadowOpacity: 0.35, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
   bigBidText: { color: colors.onYellow, fontSize: 14, fontWeight: "800" },
   bigBidArrows: { color: "rgba(17,17,17,.55)", fontSize: 14, fontWeight: "900" },
-});
+}));

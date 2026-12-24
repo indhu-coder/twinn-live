@@ -26,7 +26,7 @@ type LiveKitStageProps = {
 import { useAuctionSocket } from "../hooks/useAuctionSocket";
 import { useAuth } from "../auth";
 import { useCurrency } from "../currency";
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
 import { fullErrorText, liveKitDiagnostics } from "../livekitDiagnostics";
 import { useRouter } from "expo-router";
@@ -314,8 +314,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           );
       setGiveawayMessage(
         result.winner_name
-          ? `🎁 "${result.title}" awarded to ${result.winner_name}`
-          : "Giveaway awarded to a viewer 🎁",
+          ? `Giveaway "${result.title}" awarded to ${result.winner_name}`
+          : "Giveaway awarded to a viewer",
       );
     } catch (reason) {
       setGiveawayMessage(
@@ -349,7 +349,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
       });
       showToast(
         `Bought ${item.title} for ${formatPrice(result.total_amount, result.currency)}` +
-          (result.payment?.demo ? " (demo payment — no real money moved)" : "") +
+          (result.payment?.demo ? " · Demo checkout, no real money moved" : "") +
           (result.quantity_remaining > 0
             ? ` · ${result.quantity_remaining} left`
             : " · sold out"),
@@ -412,18 +412,18 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
               (!authToken
                 ? "Log in to join the live room."
                 : isHost
-                  ? "Product preview — tap Allow camera & go live when ready. Bidding/chat work without camera."
+                  ? "Product preview — tap Allow camera when ready, then Go Live to start bidding."
                   : "Showing the product. Tap Watch seller video for live camera. Bidding/chat work either way.")}
           </Text>
           {authToken && room ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={isHost ? "Allow camera and go live to buyers" : "Watch seller video"}
+              accessibilityLabel={isHost ? "Allow camera" : "Watch seller video"}
               onPress={() => void requestLiveKit(isHost)}
               style={({ pressed }) => [styles.videoStartButton, pressed && styles.pressed]}
             >
               <Text style={styles.videoStartText}>
-                {isHost ? "● Allow camera & go live" : "▶ Watch seller video"}
+                {isHost ? "Allow camera" : "Watch seller video"}
               </Text>
             </Pressable>
           ) : null}
@@ -455,7 +455,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           {!isHost && room ? <FollowPill sellerName={sellerName} sellerId={sellerId} /> : null}
         </View>
         {liveNow ? <WatchToEarnChip /> : null}
-        {liveKitStatus && !isHost ? (
+        {liveKitStatus && !isHost && /could not|failed|unavailable/i.test(liveKitStatus) ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Reconnect seller video" onPress={() => { setPublishEnabled(false); setLiveKitRequested(false); setLiveKitStatus(""); setRoom(null); setTokenRetry((n) => n + 1); }} style={({ pressed }) => [styles.diagnosticButton, pressed && styles.pressed]}>
             <Text style={styles.diagnosticButtonText}>Reconnect video</Text>
           </Pressable>
@@ -465,11 +465,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             <Text selectable accessibilityRole="alert" style={styles.bidError}>
               {liveKitStatus}
             </Text>
-            {liveKitDiagnosticsText ? (
-              <Text selectable style={styles.diagnosticText}>
-                {liveKitDiagnosticsText}
-              </Text>
-            ) : null}
             <View style={styles.diagnosticActions}>
               <Pressable
                 accessibilityRole="button"
@@ -486,18 +481,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                 style={({ pressed }) => [styles.diagnosticButton, pressed && styles.pressed]}
               >
                 <Text style={styles.diagnosticButtonText}>Reconnect video</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Copy or share LiveKit diagnostics"
-                onPress={() =>
-                  void Share.share({
-                    message: `${liveKitStatus}\n${liveKitDiagnosticsText}`,
-                  }).catch(() => undefined)
-                }
-                style={({ pressed }) => [styles.diagnosticButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.diagnosticButtonText}>Copy diagnostics</Text>
               </Pressable>
             </View>
           </View>
@@ -541,7 +524,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           shopThumbUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url}
           shopThumbTitle={auction.pinnedItem ?? "Shop"}
           onMore={() => setSheet("more")}
-          onClip={() => showToast("Clip saved (prototype)")}
+          onClip={() => showToast("Clip saved")}
           onBoost={() => setSheet("boost")}
           onShare={() => setSheet("share")}
           onWallet={() => setSheet("payments")}
@@ -563,8 +546,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           setBoostCount((count) => count + 1);
           showToast(
             isHost
-              ? "Live item highlighted (prototype boost)"
-              : "Boost sent 🚀 (prototype)",
+              ? "Live item highlighted"
+              : "Boost sent",
           );
         }}
         onToast={showToast}
@@ -588,7 +571,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           miniPreviewLive: !showEnded && !auction.isEnded && Boolean(auction.pinnedItemId),
           onPreBid: (item) => {
             setPreBidIds((existing) => new Set(existing).add(item.item_id));
-            showToast(`Pre-bid noted for ${item.title} (prototype)`);
+            showToast(`Pre-bid noted for ${item.title}`);
           },
           onBuyNow: !isHost && showLive ? (item) => void buyNow(item) : undefined,
           buyNowBusyId,
@@ -685,7 +668,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             accessibilityState={{ disabled: hostBusy }}
             disabled={hostBusy}
             onPress={() => void goLiveNext()}
-            style={({ pressed }) => [styles.videoStartButton, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.goLiveButton, pressed && styles.pressed]}
           >
             <Text style={styles.videoStartText}>
               {hostBusy ? "Starting…" : showLive ? "▶ Next item" : "● Go Live"}
@@ -734,7 +717,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   return <LiveErrorBoundary label="live-room">{roomContent}</LiveErrorBoundary>;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.liveBackground },
   video: { position: "absolute", width: "100%", height: "100%" },
   videoFallback: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.liveBackground },
@@ -915,6 +898,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   streamButtonText: { color: colors.liveText, fontWeight: "700", fontSize: 12 },
+  goLiveButton: { alignSelf: "flex-start", minHeight: 50, borderRadius: radii.pill, backgroundColor: colors.live, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, marginVertical: 6 },
   videoStartButton: { position: "absolute", top: 250, left: 24, minHeight: 44, borderRadius: radii.pill, backgroundColor: colors.live, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, zIndex: 30 },
   videoStartText: { color: colors.onAccent, fontWeight: "800", fontSize: 12 },
   pressed: { opacity: 0.72 },
@@ -926,4 +910,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingVertical: 12,
   },
-});
+}));

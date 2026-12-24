@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
 
 import { getApiBaseUrl } from "../api";
-import { colors } from "../theme";
+import { colors, themedStyles } from "../theme";
 
 /** Resolve an avatar URL: uploaded pictures are stored as
  * /uploads/avatars/... on the API host; external URLs pass through. */
@@ -83,7 +83,7 @@ export function Avatar({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   fallback: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   initial: { color: colors.onAccent, fontWeight: "700" },
-});
+}));

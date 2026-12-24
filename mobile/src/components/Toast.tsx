@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, StyleSheet, Text, View } from "react-native";
 
-import { colors, radii, spacing } from "../theme";
+import { colors, radii, spacing, themedStyles } from "../theme";
 
 /**
  * Small toast banner: pass a message, it fades in, holds, and fades
@@ -52,7 +52,7 @@ export function Toast({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   wrap: {
     position: "absolute",
     left: 0,
@@ -70,4 +70,4 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   text: { color: colors.onAccent, fontWeight: "700", textAlign: "center" },
-});
+}));

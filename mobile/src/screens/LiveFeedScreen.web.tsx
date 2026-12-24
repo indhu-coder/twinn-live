@@ -7,7 +7,7 @@ import {
 import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { useRouter } from "expo-router";
 
-import { colors } from "../theme";
+import { colors, themedStyles } from "../theme";
 import { useLiveFeed } from "../hooks/useLiveFeed";
 import { LiveFeedChrome, LiveFeedState } from "../components/LiveFeedChrome";
 import { LiveFeedEndCard, LiveFeedPoster } from "../components/LiveFeedPoster";
@@ -154,7 +154,7 @@ export function LiveFeedScreen({ showId, focusItemId }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.liveBackground },
   scroll: { flex: 1, backgroundColor: colors.liveBackground },
-});
+}));
