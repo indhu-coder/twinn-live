@@ -2,9 +2,9 @@
   "expo": {
     "name": "ShopOn",
     "slug": "twinn-live",
-    "version": "1.0.11",
+    "version": "1.0.13",
     "scheme": "twinn-live",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
@@ -29,16 +29,16 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "Allow camera access for live show hosts.",
-        "NSMicrophoneUsageDescription": "Allow microphone access for live show hosts.",
-        "NSPhotoLibraryUsageDescription": "Allow ShopOn to choose listing photos."
+        "NSCameraUsageDescription": "ShopOn uses your camera so sellers can show products live and take listing photos.",
+        "NSMicrophoneUsageDescription": "ShopOn uses your microphone so buyers can hear sellers during live shows.",
+        "NSPhotoLibraryUsageDescription": "ShopOn uses your photo library so sellers can choose listing and profile photos."
       },
       "bundleIdentifier": "live.twinn.app",
-      "buildNumber": "12"
+      "buildNumber": "14"
     },
     "android": {
       "package": "live.twinn.app",
-      "versionCode": 12,
+      "versionCode": 14,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

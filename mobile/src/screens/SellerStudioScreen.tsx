@@ -22,6 +22,7 @@ import type { ListingType, ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
 import { ListingPhotoCapture } from "../components/ListingPhotoCapture";
 import { CategoryPicker } from "../components/Recommendations";
+import { suggestListing, tryVisionSuggestion, type ListingSuggestion, type PhotoMeta } from "../listingSuggest";
 import { ButtonLoader } from "../components/ShopOnLoader";
 import { ListingRowsSkeleton, ListRowsSkeleton } from "../components/Skeleton";
 import { useAuth } from "../auth";
@@ -1749,6 +1750,51 @@ function ListingEditor({
   existingCategories?: string[];
 }) {
   const set = (patch: Partial<ListingDraft>) => onChange({ ...draft, ...patch });
+  // Auto-fill from captured/uploaded photos (v1.0.13). Local
+  // heuristics only; never overwrites typed text without confirm.
+  const [suggestion, setSuggestion] = useState<ListingSuggestion | null>(null);
+  const [pending, setPending] = useState<ListingSuggestion | null>(null);
+  const [variant, setVariant] = useState(0);
+  const lastMeta = useRef<PhotoMeta[]>([]);
+  const applySuggestion = (sg: ListingSuggestion, base: ListingDraft) => {
+    onChange({
+      ...base,
+      title: sg.title || base.title,
+      description: sg.description || base.description,
+      category: base.category || sg.category,
+    });
+    setSuggestion(sg);
+    setPending(null);
+  };
+  const offerSuggestion = (sg: ListingSuggestion, base: ListingDraft) => {
+    const untouched =
+      (!base.title.trim() && !base.description.trim()) ||
+      (suggestion !== null && base.title === suggestion.title && base.description === suggestion.description);
+    if (untouched) applySuggestion(sg, base);
+    else { setSuggestion(sg); setPending(sg); }
+  };
+  const onPhotosAdded = (meta: PhotoMeta[], urls: string[], nextUrls: string[], coverUrl: string) => {
+    lastMeta.current = [...lastMeta.current, ...meta];
+    const base: ListingDraft = { ...draft, image_urls: nextUrls, image_url: coverUrl };
+    const photoCount = nextUrls.length;
+    const local = suggestListing({
+      photos: lastMeta.current, photoCount,
+      condition: draft.condition, listingType: draft.listing_type, variant,
+    });
+    offerSuggestion(local, base);
+    void tryVisionSuggestion(accessToken, urls[0] ?? "").then((vision) => {
+      if (vision) offerSuggestion(vision, base);
+    });
+  };
+  const regenerate = () => {
+    const next = variant + 1;
+    setVariant(next);
+    offerSuggestion(suggestListing({
+      photos: lastMeta.current,
+      photoCount: Math.max(draft.image_urls.length, 1),
+      condition: draft.condition, listingType: draft.listing_type, variant: next,
+    }), draft);
+  };
   return (
     <View style={styles.editorFields}>
       <View style={styles.segmented}>
@@ -1800,12 +1846,43 @@ function ListingEditor({
         multiline
         style={[styles.input, styles.multiline]}
       />
+      {suggestion ? (
+        <View style={styles.suggestCard}>
+          <Text style={styles.suggestTitle}>
+            {pending ? "Suggested from your photo" : "Auto-filled from your photo — tap title/description to edit"}
+          </Text>
+          {pending ? (
+            <>
+              <Text style={styles.meta}>{pending.title}</Text>
+              <Text style={styles.meta}>{pending.description}</Text>
+            </>
+          ) : null}
+          <Text style={styles.meta}>
+            {suggestion.confidence} confidence · {suggestion.basis}. Smart suggestion, not
+            perfect — check brand, size and condition before saving.
+          </Text>
+          <View style={styles.chipRow}>
+            {pending ? (
+              <>
+                <Chip label="Use suggestion (replace mine)" selected={false} onPress={() => applySuggestion(pending, draft)} />
+                <Chip label="Keep mine" selected={false} onPress={() => setPending(null)} />
+              </>
+            ) : null}
+            <Chip label="Regenerate suggestion" selected={false} onPress={regenerate} />
+          </View>
+        </View>
+      ) : (
+        <Text style={styles.meta}>
+          Tip: add a product photo below and title + description auto-fill — fully editable.
+        </Text>
+      )}
       <ListingPhotoCapture
         accessToken={accessToken}
         imageUrls={draft.image_urls}
         coverUrl={draft.image_url}
         title={draft.listing_type === "giveaway" ? "Prize photos" : "Product photos"}
         onChange={(image_urls, cover) => set({ image_urls, image_url: cover })}
+        onPhotosAdded={onPhotosAdded}
       />
       <TextInput
         value={draft.image_url.startsWith("/uploads/") ? "" : draft.image_url}
@@ -2122,6 +2199,8 @@ const styles = themedStyles(() => StyleSheet.create({
   fieldLabel: { ...typography.label, fontSize: 11 },
   bodyText: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
   meta: { color: colors.muted, fontSize: 11, lineHeight: 15 },
+  suggestCard: { gap: 6, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radii.md ?? 12, padding: 10, backgroundColor: colors.surfaceRaised },
+  suggestTitle: { color: colors.text, fontSize: 12, fontWeight: "700" },
   input: { ...input, paddingVertical: 8 },
   multiline: { minHeight: 56, textAlignVertical: "top" },
   imageUrlInput: { fontSize: 11, paddingVertical: 6, color: colors.muted },

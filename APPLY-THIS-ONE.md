@@ -1,61 +1,44 @@
-# ShopOn v1.0.11 — camera off/on clean, diagnostics hidden (apply this one)
+# ShopOn v1.0.13 — listing photo auto-fill (apply this one)
 
-Supersedes v1.0.10. Frontend only — no backend change, no migration.
-Skeleton screens, Assistant chatbot, themes, recommendations,
-custom loader and all flows preserved.
+Supersedes v1.0.12 IPA package. Includes everything before it
+(themes, loader, skeleton, chatbot, recommendations, camera-off
+fix, IPA config). Do not apply older packages after this one.
 
-## Bug fixed
-After switching camera off, users saw:
-"Cancelled publication by calling unpublish" plus a diagnostics
-line (api/livekit host, issuer, identity, room, grants).
-
-Root cause: turning camera off while its publication was still
-pending makes LiveKit reject that pending publish with that
-message, and the error path rendered the raw SDK text + the
-developer diagnostics summary on screen.
-
-## What changed
-- Diagnostics are developer-console only now. No api/livekit host,
-  issuer, identity, room or grant text, and no "Copy diagnostics"
-  button, anywhere in the UI — seller, buyer, web or native.
-  Token-endpoint URLs are also out of error messages.
-- Intentional camera/mic off and Stop never show an error:
-  the cancelled-publication rejection is recognised and treated
-  as the off succeeding.
-- Web: camera/mic toggles use LiveKit setCameraEnabled /
-  setMicrophoneEnabled (clean unpublish/republish of only that
-  track), guarded against double-taps, state read back from
-  LiveKit. Mic is independent: camera off keeps mic live.
-- Native: same guarded toggles; muted camera shows the product
-  fallback with "Seller camera is paused" for buyers, never a
-  frozen/black frame.
-- Truthful seller status: "● Live to buyers" only when camera is
-  publishing; camera off + mic on = "● Live audio to buyers —
-  camera off, buyers see the product"; both off = "Connected —
-  camera and microphone off". Reconnect restores the real state.
-- Buyer: seller camera off/paused/stopped falls back to product
-  image; no error chip for intentional off; Reconnect only on
-  real connection failure, with plain-word messages.
-- Footer ShopOn v1.0.11, versionCode/buildNumber 12.
+## What's new
+- Seller Studio listing editor: capture/upload a product photo and
+  **title + description auto-populate**, category too if empty.
+- Fully editable: tap the title/description fields and type over.
+- **Regenerate suggestion** button for another wording.
+- Never overwrites text you typed: if title/description already
+  have your words, you get "Use suggestion (replace mine)" /
+  "Keep mine" — your call.
+- Honest basis + confidence shown (high/medium/low). This is free
+  local heuristics — photo filename keywords, dominant colour
+  sampled in browser, category rules, condition/type templates.
+  It is NOT AI vision; check brand/size/condition before saving.
+  Camera captures (no filename) use colour + templates, so expect
+  low/medium confidence and edit the title.
+- Optional future vision hook: set `EXPO_PUBLIC_LISTING_VISION=on`
+  only after a backend `POST /api/shows/listing-suggest` exists.
+  No key in the app; failure falls back to local suggestion.
+- Footer **ShopOn v1.0.13**, versionCode/buildNumber 14.
 
 ## Apply
 1. Unzip over `D:\Twinn.live\whatnot-commercial`, replace files.
-2. `git status --short` — expect changed: `APPLY-THIS-ONE.md`,
-   `mobile/app.json`, `mobile/src/livekitDiagnostics.ts`,
-   `mobile/src/components/LiveCamera.web.tsx`,
-   `mobile/src/components/LiveKitStage.native.tsx`,
-   `mobile/src/screens/LiveRoomScreen.native.tsx`,
-   `mobile/src/screens/AccountScreen.tsx`.
-   Plus any v1.0.10 files not yet committed. No `.env`,
-   no dump.rdb / celerybeat files.
-3. Commit, push. No Railway change needed (frontend only).
-   Netlify builds stopped for credits — manual deploy only.
-4. Verify two windows (seller + buyer, dark + light):
-   seller Allow camera → Live to buyers; Camera off → no error,
-   no diagnostics, buyer sees product, mic still live;
-   Camera on → buyer video returns; mic mute/unmute independent;
-   Stop → buyer product, no error. Repeat in APK after EAS build.
+2. `git status` — expect changed vs v1.0.12:
+   `APPLY-THIS-ONE.md`, `mobile/app.json`, new
+   `mobile/src/listingSuggest.ts`,
+   `mobile/src/components/ListingPhotoCapture.tsx`,
+   `mobile/src/screens/SellerStudioScreen.tsx`,
+   `mobile/src/screens/AccountScreen.tsx`
+   (+ any uncommitted earlier files). No `.env`, no dump/celerybeat.
+3. Commit, push. Netlify manual deploy only (builds stopped).
+4. Verify: Seller Studio → Add listing → Upload a photo named like
+   `nike-red-shoes.jpg` → title/description fill, edit them,
+   Regenerate, type your own title then add another photo →
+   suggestion asks before replacing. Dark + light.
 5. APK: `cd mobile`, `npm install --legacy-peer-deps`,
-   `eas build --platform android --profile preview`, uninstall
-   old, footer v1.0.11, seller Allow/Go Live, camera off/on,
-   buyer Watch sees paused product then video back.
+   `eas build --platform android --profile preview`, uninstall old,
+   footer v1.0.13, camera capture auto-fill test.
+
+Prepared remotely; not tested on your machine/phone.

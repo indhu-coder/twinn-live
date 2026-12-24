@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-n
 import { apiRequest } from "../api";
 import { colors, radii, spacing, themedStyles } from "../theme";
 import { ItemImage } from "./ItemImage";
+import { dominantColorName, type PhotoMeta } from "../listingSuggest";
 
 type Props = {
   accessToken: string;
@@ -10,6 +11,9 @@ type Props = {
   coverUrl?: string;
   title: string;
   onChange: (urls: string[], coverUrl: string) => void;
+  /** Fired after capture/upload with filename/colour hints for
+   * title/description auto-fill. Optional; strip works without it. */
+  onPhotosAdded?: (meta: PhotoMeta[], urls: string[], nextUrls: string[], coverUrl: string) => void;
 };
 const MAX_PHOTOS = 8;
 
@@ -20,7 +24,7 @@ const MAX_PHOTOS = 8;
  * in order; tap a photo to set it as cover. Replace/remove act on
  * the selected cover photo from discreet text actions below.
  */
-export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, onChange }: Props) {
+export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, onChange, onPhotosAdded }: Props) {
   const cover = coverUrl && imageUrls.includes(coverUrl) ? coverUrl : imageUrls[0] ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -48,14 +52,17 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
       const next = [...imageUrls];
       const old = next[replaceAt];
       next[replaceAt] = newUrls[0];
-      onChange(next, cover === old ? newUrls[0] : cover || newUrls[0]);
-      return;
+      const nextCover = cover === old ? newUrls[0] : cover || newUrls[0];
+      onChange(next, nextCover);
+      return { next, nextCover };
     }
     const next = [...imageUrls, ...newUrls].slice(0, MAX_PHOTOS);
-    onChange(next, cover || next[0] || "");
+    const nextCover = cover || next[0] || "";
+    onChange(next, nextCover);
+    return { next, nextCover };
   };
   const uploadBatch = async (
-    files: { contentType: string; dataBase64: string }[],
+    files: { contentType: string; dataBase64: string; meta?: PhotoMeta }[],
     replaceAt: number | null,
   ) => {
     if (!files.length) return;
@@ -67,7 +74,9 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
       for (const file of files.slice(0, Math.max(room, 0))) {
         urls.push(await uploadOne(file.contentType, file.dataBase64));
       }
-      place(urls, replaceAt);
+      const placed = place(urls, replaceAt);
+      if (urls.length)
+        onPhotosAdded?.(files.slice(0, urls.length).map((f) => f.meta ?? {}), urls, placed.next, placed.nextCover);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Photo upload failed");
     } finally {
@@ -75,11 +84,17 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
     }
   };
   const readFile = (file: any) =>
-    new Promise<{ contentType: string; dataBase64: string }>((resolve, reject) => {
+    new Promise<{ contentType: string; dataBase64: string; meta: PhotoMeta }>((resolve, reject) => {
       if (file.size > 5 * 1024 * 1024) return reject(new Error("Photo must be 5 MB or smaller"));
       const reader = new FileReader();
-      reader.onload = () =>
-        resolve({ contentType: file.type || "image/jpeg", dataBase64: String(reader.result || "") });
+      reader.onload = async () => {
+        const dataBase64 = String(reader.result || "");
+        resolve({
+          contentType: file.type || "image/jpeg",
+          dataBase64,
+          meta: { fileName: file.name, colorName: await dominantColorName(dataBase64) },
+        });
+      };
       reader.onerror = () => reject(new Error("Could not read that photo"));
       reader.readAsDataURL(file);
     });
@@ -132,8 +147,9 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
     const replaceAt = targetSlot;
     if (replaceAt !== null || imageUrls.length + 1 >= MAX_PHOTOS) stop();
     else setTargetSlot(null);
+    const shot = c.toDataURL("image/jpeg", 0.85);
     await uploadBatch(
-      [{ contentType: "image/jpeg", dataBase64: c.toDataURL("image/jpeg", 0.85) }],
+      [{ contentType: "image/jpeg", dataBase64: shot, meta: { colorName: await dominantColorName(shot), width: c.width, height: c.height } }],
       replaceAt,
     );
   };
@@ -160,7 +176,11 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
       const assets = (result.assets ?? []).filter((a: any) => a?.base64);
       if (result.canceled || !assets.length) return;
       await uploadBatch(
-        assets.map((a: any) => ({ contentType: a.mimeType || "image/jpeg", dataBase64: a.base64 })),
+        assets.map((a: any) => ({
+          contentType: a.mimeType || "image/jpeg",
+          dataBase64: a.base64,
+          meta: { fileName: a.fileName ?? undefined, width: a.width, height: a.height },
+        })),
         replaceAt,
       );
     } catch (e) {
