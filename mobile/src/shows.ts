@@ -46,7 +46,9 @@ export type ShowSummary = {
 };
 
 /**
- * Feed categories. There is no categories table yet, so these filter
+ * Feed categories. Sample categories below are starting suggestions;
+s * sellers add their own (Books, Toys...) which flow through the
+ * same filtering. These filter
  * the fetched shows locally: Seller Studio stores the chosen category
  * in the show description ("Category: Sneakers"), and older/seeded
  * shows are matched by keywords in the title/items. "For You" and
@@ -62,6 +64,7 @@ export const CATEGORIES = [
   "Fashion",
   "Electronics",
   "Home & Living",
+  "Books",
 ] as const;
 
 export type Category = (typeof CATEGORIES)[number];
@@ -83,6 +86,7 @@ const CATEGORY_KEYWORDS: Record<string, string[]> = {
   Fashion: ["fashion", "bag", "dress", "jacket", "handbag", "saree", "kurta"],
   Electronics: ["phone", "laptop", "camera", "headphone", "earbud", "gadget"],
   "Home & Living": ["home", "kitchen", "lamp", "furniture", "decor"],
+  Books: ["book", "novel", "author", "paperback", "hardcover", "comic book"],
 };
 
 /** A show is live only while an item auction is running. Older
@@ -95,12 +99,7 @@ export function isShowLive(show: ShowSummary): boolean {
 export function showCategory(show: ShowSummary): string {
   const description = show.description ?? "";
   const tagged = description.match(/category:\s*([^\n]+)/i)?.[1]?.trim();
-  if (tagged) {
-    const known = CATEGORIES.find(
-      (category) => category.toLowerCase() === tagged.toLowerCase(),
-    );
-    if (known) return known;
-  }
+  if (tagged) return normalizeCategoryName(tagged);
   const haystack = [
     show.title,
     description,
@@ -138,16 +137,24 @@ export function showCategories(show: ShowSummary): string[] {
       keywords.some((keyword) => haystack.includes(keyword)),
     )
     .map(([category]) => category);
-  const known = tagged
-    ? CATEGORIES.find(
-        (category) => category.toLowerCase() === tagged.toLowerCase(),
-      )
-    : undefined;
-  const backend = (show.categories ?? []).filter((category) =>
-    (PRODUCT_CATEGORIES as readonly string[]).includes(category),
-  );
-  const all = [...backend, ...(known ? [known] : []), ...matched];
-  return all.length > 0 ? [...new Set(all)] : ["Collectibles"];
+  const backend = (show.categories ?? [])
+    .map((category) => normalizeCategoryName(category))
+    .filter(Boolean);
+  const all = [
+    ...backend,
+    ...(tagged ? [normalizeCategoryName(tagged)] : []),
+    ...matched,
+  ].filter(Boolean);
+  // Dedupe case-insensitively; seller custom categories (Toys,
+  // Jewellery...) pass through exactly like sample ones.
+  const seen = new Set<string>();
+  const deduped = all.filter((category) => {
+    const key = category.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return deduped.length > 0 ? deduped : ["Collectibles"];
 }
 
 
@@ -162,7 +169,25 @@ export const PRODUCT_CATEGORIES = [
   "Fashion",
   "Electronics",
   "Home & Living",
+  "Books",
 ] as const;
+
+/** Canonical display form for any category name (sample or seller
+ * custom): collapsed spaces, title case, sample spelling kept. */
+export function normalizeCategoryName(value: string): string {
+  const name = (value ?? "").replace(/\s+/g, " ").trim();
+  if (!name) return "";
+  const sample = PRODUCT_CATEGORIES.find(
+    (category) => category.toLowerCase() === name.toLowerCase(),
+  );
+  if (sample) return sample;
+  return name
+    .split(" ")
+    .map((word) =>
+      word === "&" ? word : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase(),
+    )
+    .join(" ");
+}
 
 /**
  * Category for one product, by title/description keywords. Order
@@ -173,9 +198,9 @@ export const PRODUCT_CATEGORIES = [
 export function itemCategory(
   item: Pick<ShowItem, "title" | "description" | "category">,
 ): string {
-  const explicit = PRODUCT_CATEGORIES.find(
-    (category) => category.toLowerCase() === (item.category ?? "").toLowerCase(),
-  );
+  // Seller/AI category wins as-is — custom categories are real
+  // categories, not forced into the sample list.
+  const explicit = normalizeCategoryName(item.category ?? "");
   if (explicit) return explicit;
   const haystack = `${item.title} ${item.description ?? ""}`.toLowerCase();
   const has = (...words: string[]) =>
@@ -198,6 +223,7 @@ export function itemCategory(
   )
     return "Electronics";
   if (has("kitchen", "lamp", "furniture", "decor")) return "Home & Living";
+  if (has("book", "novel", "paperback", "hardcover")) return "Books";
   return "Collectibles";
 }
 
@@ -224,11 +250,21 @@ export function availableCategories(
   for (const item of products) present.add(itemCategory(item));
   for (const show of shows)
     for (const category of showCategories(show)) present.add(category);
+  const samplePresent = PRODUCT_CATEGORIES.filter((category) =>
+    present.has(category),
+  );
+  const customPresent = [...present]
+    .filter(
+      (category) =>
+        !(PRODUCT_CATEGORIES as readonly string[]).includes(category),
+    )
+    .sort((a, b) => a.localeCompare(b));
   return [
     "For You",
     ...(shows.length > 1 ? ["Trending"] : []),
     ...(shows.some((show) => isShowLive(show)) ? ["Live Now"] : []),
-    ...PRODUCT_CATEGORIES.filter((category) => present.has(category)),
+    ...samplePresent,
+    ...customPresent,
   ];
 }
 

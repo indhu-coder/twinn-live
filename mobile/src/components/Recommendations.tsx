@@ -6,7 +6,7 @@ import {
   searchCategories,
   type AddressSuggestion,
 } from "../recommendations";
-import { PRODUCT_CATEGORIES } from "../shows";
+import { normalizeCategoryName, PRODUCT_CATEGORIES } from "../shows";
 import { colors, input, radii, themedStyles } from "../theme";
 import { useTheme } from "../themeMode";
 
@@ -59,11 +59,12 @@ export function AddressSuggestionList({
 }
 
 /**
- * Seller Studio category picker: type-ahead input, recommended
- * chips from title/description keywords, then all canonical
- * category chips. Typing a custom category is allowed (backend
- * accepts free text); tapping a suggestion sets the canonical
- * name so Home/Categories filtering works.
+ * Seller Studio category picker (v1.0.14): type-ahead input,
+ * recommended chips, sample category chips, and the seller's own
+ * categories. Sample categories are suggestions only — type any
+ * new name (Books, Toys, Jewellery...) and tap "Add category" to
+ * save it for future listings; it also saves automatically when a
+ * listing using it is saved.
  */
 export function CategoryPicker({
   value,
@@ -72,6 +73,7 @@ export function CategoryPicker({
   description = "",
   existingCategories = [],
   allowNotSet = false,
+  onCreateCategory,
 }: {
   value: string;
   onChange: (category: string) => void;
@@ -79,6 +81,8 @@ export function CategoryPicker({
   description?: string;
   existingCategories?: string[];
   allowNotSet?: boolean;
+  /** Persist a brand-new category; resolves to its saved name. */
+  onCreateCategory?: (name: string) => Promise<string>;
 }) {
   useTheme();
   const [focused, setFocused] = useState(false);
@@ -89,17 +93,51 @@ export function CategoryPicker({
   const typeAhead = useMemo(() => {
     if (!focused) return [];
     const query = value.trim();
-    // Once a canonical category is chosen exactly, hide the list.
+    // Once a known category is chosen exactly, hide the list.
+    const known = [...PRODUCT_CATEGORIES, ...existingCategories];
     if (
-      (PRODUCT_CATEGORIES as readonly string[]).some(
+      known.some(
         (category) => category.toLowerCase() === query.toLowerCase(),
       )
     ) {
       return [];
     }
-    return query ? searchCategories(query).slice(0, 4) : [];
-  }, [focused, value]);
+    return query ? searchCategories(query, existingCategories).slice(0, 4) : [];
+  }, [focused, value, existingCategories]);
   const recommendedNames = new Set(recommendations.map((entry) => entry.category));
+  const ownCategories = [
+    ...new Set(
+      existingCategories
+        .map((category) => normalizeCategoryName(category))
+        .filter(
+          (category) =>
+            category &&
+            !(PRODUCT_CATEGORIES as readonly string[]).includes(category),
+        ),
+    ),
+  ];
+  const typedName = normalizeCategoryName(value);
+  const isNewCategory =
+    typedName.length >= 2 &&
+    ![...PRODUCT_CATEGORIES, ...ownCategories].some(
+      (category) => category.toLowerCase() === typedName.toLowerCase(),
+    );
+  const [adding, setAdding] = useState(false);
+  const addCategory = async () => {
+    if (!typedName || adding) return;
+    if (!onCreateCategory) {
+      onChange(typedName);
+      return;
+    }
+    setAdding(true);
+    try {
+      onChange(await onCreateCategory(typedName));
+    } catch {
+      onChange(typedName); // still saves with the listing
+    } finally {
+      setAdding(false);
+    }
+  };
 
   return (
     <View style={styles.picker}>
@@ -109,7 +147,7 @@ export function CategoryPicker({
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 150)}
         accessibilityLabel="Category, type to search recommendations"
-        placeholder="Type category — e.g. shoe, mobile, sofa…"
+        placeholder="Category — pick one or type your own, e.g. Books, Toys…"
         placeholderTextColor={colors.muted}
         autoCapitalize="words"
         style={styles.categoryInput}
@@ -133,6 +171,23 @@ export function CategoryPicker({
             </Pressable>
           ))}
         </View>
+      ) : null}
+
+      {isNewCategory ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Add category ${typedName}`}
+          disabled={adding}
+          onPress={() => void addCategory()}
+          style={({ pressed }) => [styles.addCategory, pressed && styles.pressed]}
+        >
+          <Text style={styles.addCategoryText}>
+            {adding ? "Adding…" : `Add category “${typedName}”`}
+          </Text>
+          <Text style={styles.detail}>
+            Saved to your categories for future listings.
+          </Text>
+        </Pressable>
       ) : null}
 
       {recommendations.length > 0 ? (
@@ -189,6 +244,31 @@ export function CategoryPicker({
             </Text>
           </Pressable>
         ) : null}
+        {ownCategories
+          .filter((category) => !recommendedNames.has(category))
+          .map((category) => (
+            <Pressable
+              key={category}
+              accessibilityRole="button"
+              accessibilityLabel={`Your category ${category}`}
+              accessibilityState={{ selected: value === category }}
+              onPress={() => onChange(category)}
+              style={({ pressed }) => [
+                styles.chip,
+                value === category && styles.chipSelected,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  value === category && styles.chipTextSelected,
+                ]}
+              >
+                {category}
+              </Text>
+            </Pressable>
+          ))}
         {PRODUCT_CATEGORIES.filter(
           (category) => !recommendedNames.has(category),
         ).map((category) => (
@@ -250,6 +330,16 @@ const styles = themedStyles(() =>
       paddingHorizontal: 12,
       paddingVertical: 7,
     },
+    addCategory: {
+      borderWidth: 1,
+      borderColor: colors.yellow,
+      backgroundColor: colors.yellowSoft,
+      borderRadius: radii.md,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      gap: 1,
+    },
+    addCategoryText: { color: colors.text, fontSize: 13, fontWeight: "800" },
     recommendedLabel: {
       color: colors.muted,
       fontSize: 11,

@@ -22,7 +22,7 @@ import type { ListingType, ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
 import { ListingPhotoCapture } from "../components/ListingPhotoCapture";
 import { CategoryPicker } from "../components/Recommendations";
-import { suggestListing, tryVisionSuggestion, type ListingSuggestion, type PhotoMeta } from "../listingSuggest";
+import { fetchVisionSuggestion, titleFromFileName, type ListingSuggestion, type PhotoMeta } from "../listingSuggest";
 import { ButtonLoader } from "../components/ShopOnLoader";
 import { ListingRowsSkeleton, ListRowsSkeleton } from "../components/Skeleton";
 import { useAuth } from "../auth";
@@ -254,9 +254,37 @@ export function SellerStudioScreen({ showId }: Props) {
   const [showItems, setShowItems] = useState<ShowItem[]>([]);
   // False until this show's listings load once: skeleton, not empty text.
   const [itemsLoaded, setItemsLoaded] = useState(false);
+  const [sellerCategories, setSellerCategories] = useState<string[]>([]);
+  useEffect(() => {
+    if (!accessToken) return;
+    let cancelled = false;
+    apiRequest<{ custom_categories?: string[] }>(
+      "/api/seller/categories", accessToken,
+    )
+      .then((r) => {
+        if (!cancelled) setSellerCategories(r.custom_categories ?? []);
+      })
+      .catch(() => { /* older backend: sample categories only */ });
+    return () => { cancelled = true; };
+  }, [accessToken]);
+  const createSellerCategory = useCallback(
+    async (name: string): Promise<string> => {
+      const r = await apiRequest<{
+        name: string;
+        custom_categories?: string[];
+      }>("/api/seller/categories", authToken, {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      setSellerCategories(r.custom_categories ?? []);
+      return r.name;
+    },
+    [authToken],
+  );
   const existingCategories = [
     ...new Set(
       [
+        ...sellerCategories,
         ...showItems.map((item) => item.category ?? ""),
         ...drafts.map((draft) => draft.category),
       ].filter(Boolean),
@@ -1021,7 +1049,7 @@ export function SellerStudioScreen({ showId }: Props) {
           </View>
           {editingId === item.item_id ? (
             <View style={styles.editorBox}>
-              <ListingEditor draft={editDraft} onChange={setEditDraft} accessToken={authToken} existingCategories={existingCategories} />
+              <ListingEditor draft={editDraft} onChange={setEditDraft} accessToken={authToken} existingCategories={existingCategories} onCreateCategory={createSellerCategory} />
               <ActionButton
                 title="Save listing"
                 accent
@@ -1160,6 +1188,7 @@ export function SellerStudioScreen({ showId }: Props) {
                   title={showTitle}
                   description={showDescription}
                   existingCategories={existingCategories}
+                  onCreateCategory={createSellerCategory}
                 />
                 <Text style={styles.fieldLabel}>Description</Text>
                 <TextInput
@@ -1284,7 +1313,7 @@ export function SellerStudioScreen({ showId }: Props) {
               {adding ? (
                 <View style={styles.editorBox}>
                   <Text style={styles.itemHeading}>New listing</Text>
-                  <ListingEditor draft={addDraft} onChange={setAddDraft} accessToken={authToken} existingCategories={existingCategories} />
+                  <ListingEditor draft={addDraft} onChange={setAddDraft} accessToken={authToken} existingCategories={existingCategories} onCreateCategory={createSellerCategory} />
                   <ActionButton
                     title="Add listing to show"
                     accent
@@ -1342,7 +1371,7 @@ export function SellerStudioScreen({ showId }: Props) {
                       />
                     ) : null}
                   </View>
-                  <ListingEditor accessToken={authToken} existingCategories={existingCategories} draft={draft}
+                  <ListingEditor accessToken={authToken} existingCategories={existingCategories} onCreateCategory={createSellerCategory} draft={draft}
                     onChange={(next) =>
                       setDrafts((current) =>
                         current.map((entry, entryIndex) =>
@@ -1743,28 +1772,39 @@ function ListingEditor({
   onChange,
   accessToken,
   existingCategories = [],
+  onCreateCategory,
 }: {
   draft: ListingDraft;
   onChange: (draft: ListingDraft) => void;
   accessToken: string;
   existingCategories?: string[];
+  onCreateCategory?: (name: string) => Promise<string>;
 }) {
   const set = (patch: Partial<ListingDraft>) => onChange({ ...draft, ...patch });
-  // Auto-fill from captured/uploaded photos (v1.0.13). Local
-  // heuristics only; never overwrites typed text without confirm.
+  // AI auto-fill from captured/uploaded photos (v1.0.14): backend
+  // Gemini vision identifies the product (book -> Books, cover
+  // title/author when legible). Never overwrites typed text
+  // without confirm; unavailable AI leaves fields blank with an
+  // honest message — no fake template lines.
   const [suggestion, setSuggestion] = useState<ListingSuggestion | null>(null);
   const [pending, setPending] = useState<ListingSuggestion | null>(null);
-  const [variant, setVariant] = useState(0);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestMessage, setSuggestMessage] = useState("");
   const lastMeta = useRef<PhotoMeta[]>([]);
-  const applySuggestion = (sg: ListingSuggestion, base: ListingDraft) => {
+  const applySuggestion = (
+    sg: ListingSuggestion,
+    base: ListingDraft,
+    forceCategory = false,
+  ) => {
     onChange({
       ...base,
       title: sg.title || base.title,
       description: sg.description || base.description,
-      category: base.category || sg.category,
+      category: forceCategory || !base.category ? sg.category : base.category,
     });
     setSuggestion(sg);
     setPending(null);
+    setSuggestMessage("");
   };
   const offerSuggestion = (sg: ListingSuggestion, base: ListingDraft) => {
     const untouched =
@@ -1773,27 +1813,41 @@ function ListingEditor({
     if (untouched) applySuggestion(sg, base);
     else { setSuggestion(sg); setPending(sg); }
   };
+  const runVision = async (base: ListingDraft, coverUrl: string) => {
+    setSuggesting(true);
+    setSuggestMessage("");
+    try {
+      const { suggestion: vision, message } = await fetchVisionSuggestion(
+        accessToken,
+        coverUrl,
+      );
+      if (vision) {
+        offerSuggestion(vision, base);
+      } else {
+        // Honest fallback: only a clearly meaningful photo filename
+        // may fill the title; description/category stay blank.
+        const fileTitle = lastMeta.current
+          .map((m) => titleFromFileName(m.fileName))
+          .find(Boolean);
+        if (fileTitle && !base.title.trim() && !base.description.trim()) {
+          onChange({ ...base, title: fileTitle });
+        }
+        setSuggestion(null);
+        setPending(null);
+        setSuggestMessage(message);
+      }
+    } finally {
+      setSuggesting(false);
+    }
+  };
   const onPhotosAdded = (meta: PhotoMeta[], urls: string[], nextUrls: string[], coverUrl: string) => {
     lastMeta.current = [...lastMeta.current, ...meta];
     const base: ListingDraft = { ...draft, image_urls: nextUrls, image_url: coverUrl };
-    const photoCount = nextUrls.length;
-    const local = suggestListing({
-      photos: lastMeta.current, photoCount,
-      condition: draft.condition, listingType: draft.listing_type, variant,
-    });
-    offerSuggestion(local, base);
-    void tryVisionSuggestion(accessToken, urls[0] ?? "").then((vision) => {
-      if (vision) offerSuggestion(vision, base);
-    });
+    onChange(base);
+    void runVision(base, coverUrl || urls[0] || "");
   };
   const regenerate = () => {
-    const next = variant + 1;
-    setVariant(next);
-    offerSuggestion(suggestListing({
-      photos: lastMeta.current,
-      photoCount: Math.max(draft.image_urls.length, 1),
-      condition: draft.condition, listingType: draft.listing_type, variant: next,
-    }), draft);
+    void runVision(draft, draft.image_url || draft.image_urls[0] || "");
   };
   return (
     <View style={styles.editorFields}>
@@ -1846,34 +1900,54 @@ function ListingEditor({
         multiline
         style={[styles.input, styles.multiline]}
       />
-      {suggestion ? (
+      {suggesting ? (
+        <View style={styles.suggestCard}>
+          <Text style={styles.suggestTitle}>Identifying your product…</Text>
+          <Text style={styles.meta}>
+            AI is reading the cover photo to suggest title, description
+            and category.
+          </Text>
+        </View>
+      ) : suggestion ? (
         <View style={styles.suggestCard}>
           <Text style={styles.suggestTitle}>
-            {pending ? "Suggested from your photo" : "Auto-filled from your photo — tap title/description to edit"}
+            {pending ? "AI suggestion from your photo" : "Auto-filled by AI from your photo — tap title/description to edit"}
           </Text>
           {pending ? (
             <>
               <Text style={styles.meta}>{pending.title}</Text>
               <Text style={styles.meta}>{pending.description}</Text>
+              {pending.category ? (
+                <Text style={styles.meta}>Category: {pending.category}</Text>
+              ) : null}
             </>
           ) : null}
           <Text style={styles.meta}>
-            {suggestion.confidence} confidence · {suggestion.basis}. Smart suggestion, not
-            perfect — check brand, size and condition before saving.
+            {suggestion.confidence} confidence · {suggestion.basis}. Check
+            title, author/brand and category before saving — everything
+            stays editable.
           </Text>
           <View style={styles.chipRow}>
             {pending ? (
               <>
-                <Chip label="Use suggestion (replace mine)" selected={false} onPress={() => applySuggestion(pending, draft)} />
+                <Chip label="Use suggestion (replace mine)" selected={false} onPress={() => applySuggestion(pending, draft, true)} />
                 <Chip label="Keep mine" selected={false} onPress={() => setPending(null)} />
               </>
             ) : null}
             <Chip label="Regenerate suggestion" selected={false} onPress={regenerate} />
           </View>
         </View>
+      ) : suggestMessage ? (
+        <View style={styles.suggestCard}>
+          <Text style={styles.meta}>{suggestMessage}</Text>
+          <View style={styles.chipRow}>
+            <Chip label="Try AI suggestion again" selected={false} onPress={regenerate} />
+          </View>
+        </View>
       ) : (
         <Text style={styles.meta}>
-          Tip: add a product photo below and title + description auto-fill — fully editable.
+          Tip: add a product photo below and AI suggests title, description
+          and category — fully editable. Fill the frame with the product.
         </Text>
       )}
       <ListingPhotoCapture
@@ -1961,6 +2035,7 @@ function ListingEditor({
         description={draft.description}
         existingCategories={existingCategories}
         allowNotSet
+        onCreateCategory={onCreateCategory}
       />
       <Text style={styles.fieldLabel}>Shipping (blank = your Shipping defaults)</Text>
       <View style={styles.row}>

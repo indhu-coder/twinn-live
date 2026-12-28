@@ -1,20 +1,16 @@
 /**
- * Listing auto-fill suggestions (v1.0.13).
+ * Listing auto-fill suggestions (v1.0.14): real LLM vision.
  *
- * Honest scope: this is NOT AI vision. Free local heuristics only —
- * photo filename keywords (e.g. "nike-red-shoes.jpg"), dominant
- * colour sampled in the browser, category recommendation rules,
- * condition/listing type, and editable templates. Every suggestion
- * is fully editable and low-confidence suggestions say so.
- *
- * Optional future hook: if a backend vision provider is configured
- * later, set EXPO_PUBLIC_LISTING_VISION=on and implement
- * POST /api/shows/listing-suggest {image_url} ->
- * {title, description, category}. No key ever ships in the app;
- * any failure silently falls back to the local suggestion.
+ * The cover photo is sent to the backend
+ * (POST /api/shows/listing-suggest), which asks Gemini to identify
+ * the product — a book is identified as a book, cover title/author
+ * read when legible, category proposed (new categories allowed).
+ * The Gemini key lives only in the backend (Railway); no key ever
+ * ships in the app. If AI is unavailable or unsure, fields stay
+ * blank with an honest message — no fake template lines, ever.
+ * Every suggestion is fully editable.
  */
 import { apiRequest } from "./api";
-import { recommendCategories } from "./recommendations";
 
 export type PhotoMeta = {
   fileName?: string;
@@ -31,7 +27,13 @@ export type ListingSuggestion = {
   confidence: "high" | "medium" | "low";
   /** Plain-words basis, shown to the seller. */
   basis: string;
-  source: "local" | "vision";
+  source: "vision";
+};
+
+export type VisionResult = {
+  suggestion: ListingSuggestion | null;
+  /** Honest message when there is no suggestion. */
+  message: string;
 };
 
 const STOP = new Set([
@@ -58,122 +60,61 @@ export function titleFromFileName(fileName = ""): string {
     .join(" ");
 }
 
-const CATEGORY_NOUN: Record<string, string> = {
-  Sneakers: "Sneakers",
-  Watches: "Watch",
-  Fashion: "Fashion Pick",
-  Electronics: "Gadget",
-  "Home & Living": "Home Essential",
-  Collectibles: "Collectible",
-};
 
-const CONDITION_TEXT: Record<string, string> = {
-  new: "Brand new",
-  like_new: "Like new",
-  good: "Good condition",
-  fair: "Fair condition",
-  used: "Pre-loved",
-};
-
-export function suggestListing(input: {
-  photos: PhotoMeta[];
-  photoCount: number;
-  condition?: string;
-  listingType?: string;
-  variant?: number;
-}): ListingSuggestion {
-  const variant = input.variant ?? 0;
-  const fileTitle = input.photos.map((p) => titleFromFileName(p.fileName)).find(Boolean) ?? "";
-  const color = input.photos.map((p) => p.colorName).find(Boolean) ?? "";
-  const recs = recommendCategories(fileTitle, "", [], 1);
-  const category = recs[0]?.category ?? "";
-  const noun = CATEGORY_NOUN[category] ?? "Product";
-  const conditionText = CONDITION_TEXT[input.condition ?? ""] ?? "";
-  const typeText =
-    input.listingType === "giveaway"
-      ? "Giveaway prize"
-      : input.listingType === "buy_now"
-        ? "Buy Now"
-        : "Live auction";
-
-  let title = "";
-  let confidence: ListingSuggestion["confidence"] = "low";
-  const basisParts: string[] = [];
-  if (fileTitle && category) {
-    title = fileTitle;
-    confidence = "high";
-    basisParts.push(`photo name matches ${category}`);
-  } else if (fileTitle) {
-    title = fileTitle;
-    confidence = "medium";
-    basisParts.push("from your photo name");
-  } else if (category) {
-    title = [color, noun].filter(Boolean).join(" ");
-    confidence = "medium";
-    basisParts.push(`looks like ${category}`);
-  } else {
-    const fallbacks = [
-      [color, "Quality Product"].filter(Boolean).join(" "),
-      `${typeText} Pick`,
-      "Featured Product",
-    ];
-    title = fallbacks[variant % fallbacks.length];
-    basisParts.push("no clear product signal in the photo — please edit");
-  }
-  if (color && !title.toLowerCase().includes(color.toLowerCase()) && confidence !== "low") {
-    title = `${color} ${title}`;
-    basisParts.push(`${color.toLowerCase()} colour sampled from photo`);
-  }
-  if (variant > 0 && confidence !== "low") {
-    const suffixes = ["", ` — ${typeText}`, conditionText ? ` · ${conditionText}` : ""];
-    title = title + (suffixes[variant % suffixes.length] || "");
-  }
-
-  const descLines = [
-    conditionText ? `${conditionText}.` : "Condition: [add condition].",
-    input.photoCount > 1
-      ? `${input.photoCount} photos shown — check every angle before bidding.`
-      : "See photo for exact item and condition.",
-    "Brand / size / model: [edit to add].",
-    input.listingType === "giveaway"
-      ? "Free giveaway prize — winner picked live."
-      : input.listingType === "buy_now"
-        ? "Fixed price, limited quantity — grab it during the live show."
-        : "Live auction — highest bid when the 60s timer ends wins.",
-  ];
-  return {
-    title: title.slice(0, 80),
-    description: descLines.join(" "),
-    category,
-    confidence,
-    basis: basisParts.join(" · "),
-    source: "local",
-  };
-}
-
-/** Optional backend vision hook (off unless explicitly enabled). */
-export async function tryVisionSuggestion(
+/**
+ * Ask the backend vision model to identify the cover photo.
+ * imageUrl is the uploaded cover path (/uploads/listings/...) from
+ * the capture flow. Never throws: unavailable AI returns a message.
+ */
+export async function fetchVisionSuggestion(
   accessToken: string,
   imageUrl: string,
-): Promise<ListingSuggestion | null> {
-  if (process.env.EXPO_PUBLIC_LISTING_VISION !== "on" || !imageUrl) return null;
+): Promise<VisionResult> {
+  if (!imageUrl) {
+    return { suggestion: null, message: "Add a product photo first." };
+  }
   try {
-    const r = await apiRequest<{ title?: string; description?: string; category?: string }>(
-      "/api/shows/listing-suggest",
-      accessToken,
-      { method: "POST", body: JSON.stringify({ image_url: imageUrl }) },
-    );
-    if (!r?.title) return null;
+    const r = await apiRequest<{
+      available?: boolean;
+      title?: string;
+      description?: string;
+      category?: string;
+      confidence?: string;
+      basis?: string;
+      message?: string;
+    }>("/api/shows/listing-suggest", accessToken, {
+      method: "POST",
+      body: JSON.stringify({ image_url: imageUrl }),
+    });
+    if (!r?.available || !r.title) {
+      return {
+        suggestion: null,
+        message:
+          r?.message ??
+          "AI could not identify this photo. Type the title and description.",
+      };
+    }
+    const confidence =
+      r.confidence === "high" || r.confidence === "low"
+        ? r.confidence
+        : "medium";
     return {
-      title: r.title,
-      description: r.description ?? "",
-      category: r.category ?? "",
-      confidence: "medium",
-      basis: "vision provider",
-      source: "vision",
+      suggestion: {
+        title: r.title,
+        description: r.description ?? "",
+        category: r.category ?? "",
+        confidence,
+        basis: r.basis ?? "identified from your photo",
+        source: "vision",
+      },
+      message: "",
     };
   } catch {
-    return null; // silent fallback to local suggestion
+    return {
+      suggestion: null,
+      message:
+        "AI suggestion is unavailable right now. Type the title and description.",
+    };
   }
 }
 

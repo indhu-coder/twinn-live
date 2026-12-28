@@ -245,6 +245,45 @@ class SellerProfile(Base):
 
     user: Mapped[User] = relationship(back_populates="seller_profile")
     shows: Mapped[list["Show"]] = relationship(back_populates="seller")
+    categories: Mapped[list["SellerCategory"]] = relationship(
+        back_populates="seller", cascade="all, delete-orphan"
+    )
+
+
+class SellerCategory(Base):
+    """A category a seller created (v1.0.14).
+
+    Sample categories are starting suggestions only, not a limit:
+    sellers add their own (Books, Toys, Jewellery, Plants...).
+    name_key is the lowercase dedupe key, unique per seller, so
+    "books" / "BOOKS" / "Books" are one category. Listings keep
+    the display name in auction_items.category; buyer tabs are
+    derived from products, so an empty custom category never
+    creates a dead tab.
+    """
+
+    __tablename__ = "seller_categories"
+    __table_args__ = (
+        UniqueConstraint(
+            "seller_id", "name_key", name="uq_seller_categories_seller_name"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), primary_key=True, default=uuid.uuid4
+    )
+    seller_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("seller_profiles.user_id", ondelete="CASCADE"),
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(40))
+    name_key: Mapped[str] = mapped_column(String(40), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    seller: Mapped[SellerProfile] = relationship(back_populates="categories")
 
 
 class Show(Base):

@@ -26,6 +26,12 @@ from app.livekit import (
     livekit_server_url,
     livekit_token_diagnostics,
 )
+from app.listing_suggest import (
+    SAMPLE_CATEGORIES,
+    call_gemini_vision,
+    category_key,
+    normalize_category,
+)
 from app.notifications import enqueue_live_notifications
 from app.settlement_state import (
     make_snapshot,
@@ -46,6 +52,7 @@ from app.models import (
     OrderStatus,
     PaymentCapture,
     PaymentMethod,
+    SellerCategory,
     SellerFollow,
     SellerProfile,
     ShippingPaidBy,
@@ -498,7 +505,7 @@ def _new_listing_item(
         listing_type=data.listing_type,
         quantity=data.quantity,
         condition=data.condition,
-        category=(data.category or "").strip() or None,
+        category=normalize_category(data.category),
         shipping_profile_name=(
             data.shipping_profile_name or seller.shipping_profile_name
         ),
@@ -1236,6 +1243,11 @@ async def schedule_show(
         for position, item in enumerate(body.items)
     ]
     db.add_all(items)
+    for item in items:
+        if item.category:
+            item.category = await _register_seller_category(
+                db, seller_id, item.category
+            )
     await db.commit()
     return {
         "show_id": str(show.id),
@@ -1309,6 +1321,98 @@ async def _ordered_show_items(db: AsyncSession, show: Show) -> list:
     )
 
 
+async def _register_seller_category(
+    db: AsyncSession, seller_id: uuid.UUID, raw_name
+) -> str | None:
+    """Persist a seller's category (dedupe case-insensitively).
+
+    Called when a seller creates a category explicitly and whenever
+    a listing is saved with one, so AI-proposed or typed categories
+    (Books, Toys...) reappear in future listings. Sample names are
+    not stored — they are always offered as suggestions.
+    """
+    name = normalize_category(raw_name)
+    if name is None:
+        return None
+    if name in SAMPLE_CATEGORIES:
+        return name
+    existing = await db.scalar(
+        select(SellerCategory).where(
+            SellerCategory.seller_id == seller_id,
+            SellerCategory.name_key == category_key(name),
+        )
+    )
+    if existing is None:
+        db.add(
+            SellerCategory(
+                seller_id=seller_id, name=name, name_key=category_key(name)
+            )
+        )
+        await db.flush()
+        return name
+    return existing.name
+
+
+async def _seller_category_names(
+    db: AsyncSession, seller_id: uuid.UUID
+) -> list[str]:
+    rows = (
+        await db.scalars(
+            select(SellerCategory)
+            .where(SellerCategory.seller_id == seller_id)
+            .order_by(SellerCategory.name)
+        )
+    ).all()
+    return [row.name for row in rows]
+
+
+class CategoryCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+@seller_router.get("/categories")
+async def list_seller_categories(
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Sample suggestions + this seller's own categories."""
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    custom = await _seller_category_names(db, seller_id)
+    return {
+        "sample_categories": SAMPLE_CATEGORIES,
+        "custom_categories": custom,
+        "categories": [*SAMPLE_CATEGORIES, *custom],
+    }
+
+
+@seller_router.post("/categories", status_code=status.HTTP_201_CREATED)
+async def create_seller_category(
+    body: CategoryCreateRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Create (or dedupe) one of the seller's own categories."""
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    name = normalize_category(body.name)
+    if name is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Category must be 2-40 letters, e.g. Books or Toys",
+        )
+    saved = await _register_seller_category(db, seller_id, name)
+    await db.commit()
+    custom = await _seller_category_names(db, seller_id)
+    return {
+        "name": saved,
+        "custom": saved not in SAMPLE_CATEGORIES,
+        "sample_categories": SAMPLE_CATEGORIES,
+        "custom_categories": custom,
+        "categories": [*SAMPLE_CATEGORIES, *custom],
+    }
+
+
 LISTING_UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads" / "listings"
 LISTING_MAX_BYTES = 5 * 1024 * 1024
 _LISTING_TYPES = {
@@ -1351,6 +1455,68 @@ async def upload_listing_image(
     (LISTING_UPLOAD_DIR / filename).write_bytes(data)
     return {"image_url": f"/uploads/listings/{filename}"}
 
+class ListingSuggestRequest(BaseModel):
+    # Cover photo as uploaded path (normal capture flow) or inline
+    # base64/data URL. Arbitrary remote URLs are never fetched.
+    image_url: str | None = Field(default=None, max_length=2048)
+    content_type: str | None = Field(default=None, max_length=80)
+    data_base64: str | None = Field(default=None, max_length=8_000_000)
+
+
+@router.post("/listing-suggest")
+async def listing_suggest(
+    body: ListingSuggestRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """AI-identify the cover photo (Gemini vision, backend key only).
+
+    Returns a suggestion the seller can edit, or a clean
+    {available: false, reason, message} — never fake template text.
+    """
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    image_bytes: bytes | None = None
+    content_type = (body.content_type or "").strip().lower()
+    if body.data_base64:
+        raw = body.data_base64.strip()
+        if raw.startswith("data:") and "," in raw:
+            header, raw = raw.split(",", 1)
+            if not content_type:
+                content_type = header[5:].split(";")[0].strip().lower()
+        try:
+            image_bytes = base64.b64decode(raw, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Invalid image data") from exc
+    elif body.image_url and body.image_url.startswith("/uploads/listings/"):
+        filename = Path(body.image_url).name
+        path = LISTING_UPLOAD_DIR / filename
+        if path.is_file():
+            image_bytes = path.read_bytes()
+            content_type = content_type or {
+                ".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".gif": "image/gif",
+                ".webp": "image/webp",
+            }.get(path.suffix.lower(), "")
+    if not image_bytes:
+        raise HTTPException(
+            status_code=422,
+            detail="Add a product photo first, then ask for a suggestion",
+        )
+    if len(image_bytes) > LISTING_MAX_BYTES:
+        raise HTTPException(status_code=422, detail="Listing photo must be 5 MB or smaller")
+    spec = _LISTING_TYPES.get(content_type)
+    if spec is None:
+        raise HTTPException(status_code=422, detail="Listing photo must be PNG, JPEG, GIF or WebP")
+    extension, magics = spec
+    if not any(image_bytes.startswith(m) for m in magics) or (
+        extension == "webp" and image_bytes[8:12] != b"WEBP"
+    ):
+        raise HTTPException(status_code=422, detail="File contents do not match an image")
+    existing = await _seller_category_names(db, seller_id)
+    return await call_gemini_vision(image_bytes, content_type, existing)
+
+
 @router.post("/{show_id}/items", status_code=status.HTTP_201_CREATED)
 async def create_show_listing(
     show_id: str,
@@ -1377,6 +1543,10 @@ async def create_show_listing(
     ) + 1
     item = _new_listing_item(show, seller, body, next_position)
     db.add(item)
+    if item.category:
+        item.category = await _register_seller_category(
+            db, seller_id, item.category
+        )
     await db.commit()
     return _listing_payload(item, show.currency)
 
@@ -1455,7 +1625,7 @@ async def update_show_listing(
     fields["shipping_paid_by"] = paid_by
     fields["shipping_cost_cents"] = cost_cents
     if "category" in fields:
-        fields["category"] = (fields["category"] or "").strip() or None
+        fields["category"] = normalize_category(fields["category"])
     # Keep legacy kg weight and weight_grams in sync either way.
     if fields.get("weight_grams") is not None:
         fields["weight"] = (
@@ -1483,6 +1653,10 @@ async def update_show_listing(
             "shipping_profile_name",
         ):
             setattr(item, name, value)
+    if item.category:
+        item.category = await _register_seller_category(
+            db, seller_id, item.category
+        )
     await db.commit()
     return _listing_payload(item, show.currency)
 

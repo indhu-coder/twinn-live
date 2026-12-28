@@ -14,7 +14,7 @@
  * keeps working), plus alias type-ahead ("shoe" -> Sneakers).
  */
 
-import { PRODUCT_CATEGORIES } from "./shows";
+import { normalizeCategoryName, PRODUCT_CATEGORIES } from "./shows";
 
 /* ---------------- Address recommendations ---------------- */
 
@@ -297,6 +297,20 @@ const CATEGORY_RULES: Record<string, string[]> = {
     "bedsheet", "curtain", "cushion", "cookware", "mixer", "air fryer",
     "candle", "plant", "vase", "dining",
   ],
+  Books: [
+    "book", "novel", "author", "paperback", "hardcover", "textbook",
+    "storybook", "comic book", "manga", "poetry",
+  ],
+  Toys: [
+    "toy", "plush", "doll", "board game", "puzzle", "rc car",
+  ],
+  Jewellery: [
+    "jewellery", "jewelry", "necklace", "earring", "bangle",
+    "bracelet", "gold chain", "silver ring",
+  ],
+  Plants: [
+    "plant", "sapling", "seedling", "succulent", "bonsai",
+  ],
   Collectibles: [
     "collectible", "trading card", "pokemon", "pokémon", "comic",
     "coin", "stamp", "figure", "action figure", "toy", "vintage",
@@ -321,10 +335,17 @@ export function recommendCategories(
   if (titleText.trim().length < 3 && descText.trim().length < 3) return [];
   const existing = new Set(existingCategories.map((c) => c.toLowerCase()));
   const results: CategoryRecommendation[] = [];
-  for (const category of PRODUCT_CATEGORIES) {
+  const candidates = [
+    ...new Set([
+      ...Object.keys(CATEGORY_RULES),
+      ...existingCategories.map((c) => normalizeCategoryName(c)).filter(Boolean),
+    ]),
+  ];
+  for (const category of candidates) {
     let score = 0;
     let bestKeyword = "";
-    for (const keyword of CATEGORY_RULES[category] ?? []) {
+    const keywords = CATEGORY_RULES[category] ?? [category.toLowerCase()];
+    for (const keyword of keywords) {
       const needle = normalize(keyword);
       // Generic collectible words weigh less than a concrete
       // product noun: "Vintage Film Camera" is Electronics first.
@@ -355,17 +376,27 @@ export function recommendCategories(
  * "mobile" or "sofa" surfaces Sneakers / Electronics / Home & Living.
  * Empty query returns all canonical categories.
  */
-export function searchCategories(query: string): CategoryRecommendation[] {
+export function searchCategories(
+  query: string,
+  existingCategories: string[] = [],
+): CategoryRecommendation[] {
   const q = normalize(query);
+  const all = [
+    ...new Set([
+      ...PRODUCT_CATEGORIES,
+      ...Object.keys(CATEGORY_RULES),
+      ...existingCategories.map((c) => normalizeCategoryName(c)).filter(Boolean),
+    ]),
+  ];
   if (!q) {
-    return PRODUCT_CATEGORIES.map((category) => ({
+    return all.map((category) => ({
       category,
       reason: "",
       score: 0,
     }));
   }
   const results: CategoryRecommendation[] = [];
-  for (const category of PRODUCT_CATEGORIES) {
+  for (const category of all) {
     const name = normalize(category);
     let score = 0;
     let reason = "";
