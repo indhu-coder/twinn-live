@@ -22,7 +22,7 @@ import type { ListingType, ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
 import { ListingPhotoCapture } from "../components/ListingPhotoCapture";
 import { CategoryPicker } from "../components/Recommendations";
-import { fetchVisionSuggestion, importFromProductUrl, titleFromFileName, type ListingSuggestion, type PhotoMeta } from "../listingSuggest";
+import { fetchVisionSuggestion, titleFromFileName, type ListingSuggestion, type PhotoMeta } from "../listingSuggest";
 import { ButtonLoader } from "../components/ShopOnLoader";
 import { ListingRowsSkeleton, ListRowsSkeleton } from "../components/Skeleton";
 import { useAuth } from "../auth";
@@ -1849,47 +1849,6 @@ function ListingEditor({
   const regenerate = () => {
     void runVision(draft, draft.image_url || draft.image_urls[0] || "");
   };
-  // Import from product URL (v1.0.15): paste a product page link
-  // (Nike/Amazon/...) or direct image link; backend extracts the
-  // main image and AI fills title/description/category. Page price
-  // is only offered as a chip — never auto-set.
-  const [importUrl, setImportUrl] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [pagePrice, setPagePrice] = useState("");
-  const runImport = async () => {
-    const url = importUrl.trim();
-    if (!url || importing) return;
-    setImporting(true);
-    setSuggestMessage("");
-    try {
-      const result = await importFromProductUrl(accessToken, url);
-      const base: ListingDraft = result.imageUrl
-        ? {
-            ...draft,
-            image_url: result.imageUrl,
-            image_urls: [
-              result.imageUrl,
-              ...draft.image_urls.filter((u) => u !== result.imageUrl),
-            ].slice(0, 8),
-          }
-        : draft;
-      if (result.imageUrl) onChange(base);
-      setPagePrice(
-        result.suggestedPrice
-          ? `${result.currency && result.currency !== "INR" ? result.currency + " " : "₹"}${result.suggestedPrice}`
-          : "",
-      );
-      if (result.suggestion) {
-        offerSuggestion(result.suggestion, base);
-      } else {
-        setSuggestion(null);
-        setPending(null);
-        setSuggestMessage(result.message);
-      }
-    } finally {
-      setImporting(false);
-    }
-  };
   return (
     <View style={styles.editorFields}>
       <View style={styles.segmented}>
@@ -1991,46 +1950,6 @@ function ListingEditor({
           and category — fully editable. Fill the frame with the product.
         </Text>
       )}
-      <View style={styles.suggestCard}>
-        <Text style={styles.suggestTitle}>Import from product URL</Text>
-        <Text style={styles.meta}>
-          Paste a product page link (Nike, Amazon, any shop) or a direct
-          image link — AI fills photo, title, description and category.
-          Everything stays editable.
-        </Text>
-        <TextInput
-          value={importUrl}
-          onChangeText={setImportUrl}
-          accessibilityLabel="Product page URL to import"
-          placeholder="https://www.nike.in/… product link"
-          autoCapitalize="none"
-          keyboardType="url"
-          placeholderTextColor={colors.muted}
-          style={styles.input}
-        />
-        <View style={styles.chipRow}>
-          <Chip
-            label={importing ? "Importing…" : "Import from URL"}
-            selected={false}
-            onPress={() => void runImport()}
-          />
-          {pagePrice && draft.listing_type !== "giveaway" ? (
-            <Chip
-              label={`Use page price ${pagePrice}`}
-              selected={false}
-              onPress={() =>
-                set({ starting_price: pagePrice.replace(/[^0-9.]/g, "") })
-              }
-            />
-          ) : null}
-        </View>
-        {pagePrice ? (
-          <Text style={styles.meta}>
-            Page price {pagePrice} — tap to use it as your price, or type
-            your own below. It is never set automatically.
-          </Text>
-        ) : null}
-      </View>
       <ListingPhotoCapture
         accessToken={accessToken}
         imageUrls={draft.image_urls}
