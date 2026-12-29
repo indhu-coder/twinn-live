@@ -36,7 +36,7 @@ export function WatchProductVideo({
 
   if (playing && Platform.OS === "web") {
     return (
-      <View style={styles.box}>
+      <View style={[styles.box, compact && styles.boxCompact]}>
         <Text style={styles.label}>Recorded product video</Text>
         {createElement("iframe", {
           src: `${youtubeEmbedUrl(videoId)}&autoplay=1`,
@@ -47,6 +47,7 @@ export function WatchProductVideo({
           style: {
             width: "100%",
             aspectRatio: "16 / 9",
+            maxHeight: compact ? 168 : undefined,
             border: 0,
             borderRadius: 12,
             backgroundColor: "#000",
@@ -64,6 +65,41 @@ export function WatchProductVideo({
     );
   }
 
+  if (compact) {
+    // Live-room zone: compact row only — small thumb + label.
+    // Never a full-width banner pushing Go Live/Bid off-screen.
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Watch product video (recorded)"
+        onPress={() => {
+          if (Platform.OS === "web") setPlaying(true);
+          else void Linking.openURL(youtubeWatchUrl(videoId));
+        }}
+        style={({ pressed }) => [styles.compactRow, pressed && styles.pressed]}
+      >
+        <View style={styles.compactThumbWrap}>
+          <Image
+            source={{ uri: youtubeThumbnailUrl(videoId) }}
+            style={styles.thumb}
+            resizeMode="cover"
+          />
+          <View style={styles.compactPlayBadge}>
+            <Text style={styles.compactPlayIcon}>▶</Text>
+          </View>
+        </View>
+        <View style={styles.compactText}>
+          <Text numberOfLines={1} style={styles.compactTitle}>
+            Watch product video
+          </Text>
+          <Text numberOfLines={1} style={styles.compactSub}>
+            Recorded · YouTube
+          </Text>
+        </View>
+      </Pressable>
+    );
+  }
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -72,11 +108,7 @@ export function WatchProductVideo({
         if (Platform.OS === "web") setPlaying(true);
         else void Linking.openURL(youtubeWatchUrl(videoId));
       }}
-      style={({ pressed }) => [
-        styles.thumbWrap,
-        compact && styles.thumbWrapCompact,
-        pressed && styles.pressed,
-      ]}
+      style={({ pressed }) => [styles.thumbWrap, pressed && styles.pressed]}
     >
       <Image
         source={{ uri: youtubeThumbnailUrl(videoId) }}
@@ -118,7 +150,53 @@ const styles = themedStyles(() =>
       justifyContent: "center",
       alignItems: "center",
     },
-    thumbWrapCompact: { aspectRatio: 16 / 7 },
+    // Expanded player = sheet above the bottom action zone; the
+    // underlying zones (chat/composer/pinned/Go Live) don't move.
+    boxCompact: {
+      position: "absolute",
+      left: 0,
+      right: 60,
+      bottom: 72,
+      zIndex: 50,
+      backgroundColor: "rgba(8,8,10,.94)",
+      borderWidth: 1,
+      borderColor: colors.liveBorder,
+      borderRadius: radii.md,
+      padding: 8,
+    },
+    compactRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      height: 56,
+      marginRight: 60,
+      borderRadius: radii.md,
+      padding: 4,
+      backgroundColor: "rgba(8,8,10,.72)",
+      borderWidth: 1,
+      borderColor: colors.liveBorder,
+    },
+    compactThumbWrap: {
+      width: 88,
+      height: 48,
+      borderRadius: 8,
+      overflow: "hidden",
+      backgroundColor: "#000",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    compactPlayBadge: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: "rgba(0,0,0,0.65)",
+      justifyContent: "center",
+      alignItems: "center",
+    },
+    compactPlayIcon: { color: "#fff", fontSize: 12, fontWeight: "800" },
+    compactText: { flex: 1, minWidth: 0, gap: 2 },
+    compactTitle: { color: colors.liveText, fontSize: 12, fontWeight: "800" },
+    compactSub: { color: colors.liveMuted, fontSize: 10, fontWeight: "600" },
     thumb: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
     playBadge: {
       width: 52,

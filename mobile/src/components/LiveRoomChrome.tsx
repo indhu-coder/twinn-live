@@ -301,7 +301,7 @@ export function GiveawayPill({
   );
 }
 
-export function LiveChatOverlay({ chat }: { chat: ChatMessage[] }) {
+export function LiveChatOverlay({ chat, compact = false }: { chat: ChatMessage[]; compact?: boolean }) {
   const scrollRef = useRef<ScrollView>(null);
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
@@ -312,7 +312,7 @@ export function LiveChatOverlay({ chat }: { chat: ChatMessage[] }) {
     <View style={styles.chatOverlay} pointerEvents="none">
       <ScrollView
         ref={scrollRef}
-        style={styles.chatScroll}
+        style={[styles.chatScroll, compact && styles.chatScrollCompact]}
         contentContainerStyle={styles.chatContent}
         showsVerticalScrollIndicator={false}
       >
@@ -431,7 +431,7 @@ export function PinnedProductOverlay({
   estimateLabel,
   timerLabel,
   statusLabel,
-  conditionLabel,
+  conditionLabel: _conditionLabel,
   boosted,
   youtubeUrl,
 }: PinnedProps) {
@@ -448,11 +448,6 @@ export function PinnedProductOverlay({
         <Text numberOfLines={1} style={styles.pinnedTitle}>
           {title}
         </Text>
-        {conditionLabel ? (
-          <Text numberOfLines={1} style={styles.pinnedCondition}>
-            {conditionLabel}
-          </Text>
-        ) : null}
         <View style={styles.shippingChip}>
           <Text style={styles.shippingChipText}>+ shipping + taxes</Text>
         </View>
@@ -769,6 +764,17 @@ export function LiveBidBar({
 }
 
 /** Layered translucent bands faking a bottom dark gradient. */
+export function LiveTopGradient() {
+  return (
+    <View pointerEvents="none" style={styles.topGradient}>
+      <View style={[styles.gradientBand, { opacity: 0.66 }]} />
+      <View style={[styles.gradientBand, { opacity: 0.38 }]} />
+      <View style={[styles.gradientBand, { opacity: 0.18 }]} />
+      <View style={[styles.gradientBand, { opacity: 0.06 }]} />
+    </View>
+  );
+}
+
 export function LiveBottomGradient() {
   return (
     <View pointerEvents="none" style={styles.gradient}>
@@ -881,6 +887,7 @@ const styles = themedStyles(() => StyleSheet.create({
   // fixed max height, newest at the bottom.
   chatOverlay: { alignSelf: "flex-start", width: "70%", maxWidth: 260, zIndex: 15 },
   chatScroll: { maxHeight: 88 },
+  chatScrollCompact: { maxHeight: 46 },
   chatContent: { gap: 5, paddingVertical: 2, flexGrow: 1, justifyContent: "flex-end" },
   // Transparent chat (user request): no bubble/yellow background at
   // all — white text with a soft shadow straight over the stage,
@@ -917,7 +924,8 @@ const styles = themedStyles(() => StyleSheet.create({
   shippingChip: { alignSelf: "flex-start", backgroundColor: "rgba(30,30,32,.45)", borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2, marginTop: 1 },
   shippingChipText: { color: colors.liveText, fontSize: 9, fontWeight: "600" },
   pinnedTimer: { color: "#ff3b30", fontSize: 12, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
-  gradient: { position: "absolute", left: 0, right: 0, bottom: 0, height: 180, zIndex: 5 },
+  gradient: { position: "absolute", left: 0, right: 0, bottom: 0, height: 220, zIndex: 5 },
+  topGradient: { position: "absolute", left: 0, right: 0, top: 0, height: 150, zIndex: 5 },
   gradientBand: { flex: 1, backgroundColor: "#000000" },
   shopRailButton: { width: 52, alignItems: "center", backgroundColor: "transparent", gap: 3 },
   shopThumb: { width: 34, height: 34, borderRadius: 9, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,.85)" },

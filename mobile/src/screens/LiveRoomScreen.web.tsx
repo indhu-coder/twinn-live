@@ -26,6 +26,7 @@ import {
   LiveActionRail,
   LiveBidBar,
   LiveBottomGradient,
+  LiveTopGradient,
   LiveChatComposer,
   LiveChatOverlay,
   PinnedProductOverlay,
@@ -511,6 +512,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           {/* Overlays anchor to the 520px stage image, not the
               camera-controls strip below it. */}
           <View style={[styles.stageOverlay, { height: stageHeight }]} pointerEvents="box-none">
+          <LiveTopGradient />
           <LiveBottomGradient />
 
           {/* Top-left: LIVE pill + seller identity */}
@@ -593,7 +595,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             {!auction.connected ? (
               <Text style={styles.reconnectText}>Reconnecting live chat & bids…</Text>
             ) : null}
-            <LiveChatOverlay chat={auction.chat} />
+            <LiveChatOverlay chat={auction.chat} compact={cameraSetupMode} />
             <LiveChatComposer
               value={chatInput}
               onChangeText={setChatInput}
@@ -911,7 +913,7 @@ const styles = themedStyles(() => StyleSheet.create({
   nextBid: { color: colors.heartYellow, fontSize: 12, fontWeight: "700" },
   bidError: { color: "#fca5a5", fontWeight: "700" },
   hintBanner: { backgroundColor: colors.yellow, borderRadius: radii.md, padding: spacing.md },
-  goLiveButton: { alignSelf: "flex-start", backgroundColor: "#e53935", borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10, pointerEvents: "auto" } as never,
+  goLiveButton: { alignSelf: "flex-start", minHeight: 48, justifyContent: "center", backgroundColor: "#e53935", borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10, pointerEvents: "auto" } as never,
   goLiveButtonText: { color: "#fff", fontSize: 14, fontWeight: "800" },
   disabled: { opacity: 0.5 },
   hintText: { color: colors.onYellow, fontWeight: "700", lineHeight: 19 },

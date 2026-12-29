@@ -35,6 +35,7 @@ import {
   LiveActionRail,
   LiveBidBar,
   LiveBottomGradient,
+  LiveTopGradient,
   LiveChatComposer,
   LiveChatOverlay,
   PinnedProductOverlay,
@@ -417,6 +418,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
         </View>
       )}
 
+      <LiveTopGradient />
       <LiveBottomGradient />
 
       {/* Top-left: seller identity + LIVE pill */}
@@ -598,7 +600,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
 
       {/* Chat composer + Custom/Bid row above the bottom edge */}
       <View style={styles.bottomStack}>
-        <LiveChatOverlay chat={auction.chat} />
+        <LiveChatOverlay chat={auction.chat} compact={cameraSetupMode} />
         <LiveChatComposer
           value={chatInput}
           onChangeText={setChatInput}

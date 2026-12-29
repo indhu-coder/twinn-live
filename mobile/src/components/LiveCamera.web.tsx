@@ -797,7 +797,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
             ]}
           >
             {hostState === "off"
-              ? "Buyers see the product image. One tap below asks camera permission and publishes to buyers."
+              ? "Buyers see the product image."
               : status}
           </Text>
 
@@ -895,9 +895,12 @@ const styles = themedStyles(() => StyleSheet.create({
     backgroundColor: colors.liveBackground,
   },
   fallbackFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  // Setup zone: pinned below the header at the top of the stage.
+  // It must never sit mid-screen where the bottom stack (chat /
+  // composer / pinned / video / Go Live) grows upward into it.
   setupPanel: {
     position: "absolute",
-    bottom: 258,
+    top: 136,
     left: spacing.md,
     right: 76,
     maxWidth: 320,
@@ -936,7 +939,7 @@ const styles = themedStyles(() => StyleSheet.create({
   compactStartText: { color: colors.onAccent, fontWeight: "700", fontSize: 11 },
   compactLive: { color: "#4ade80", fontWeight: "700", fontSize: 11, textShadowColor: "rgba(0,0,0,.85)", textShadowRadius: 3 },
   compactStatus: { color: colors.liveText, fontWeight: "700", fontSize: 11, lineHeight: 15, maxWidth: 320, textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 3 },
-  buyerChipWrap: { position: "absolute", top: 204, left: spacing.md, right: 76, zIndex: 30 },
+  buyerChipWrap: { position: "absolute", top: 136, left: spacing.md, right: 76, zIndex: 30 },
   buyerChip: {
     borderRadius: radii.md,
     backgroundColor: "rgba(8,8,10,.78)",

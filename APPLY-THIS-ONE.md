@@ -1,65 +1,71 @@
-# ShopOn v1.0.19 — Save listing button + YouTube product video (apply this one)
+# ShopOn v1.0.20 — Live room overlay zones fixed (apply this one)
 
-Supersedes v1.0.18 and everything before. Apply only this zip over
-your current v1.0.18 tree.
+Supersedes v1.0.19 and everything before. Apply only this zip over
+your current v1.0.19 tree.
 
-## What changed in v1.0.19
-- **Save listing button is now always visible**: a big yellow
-  **Save listing** button is pinned at the bottom of Seller Studio
-  (above the tab bar) whenever you are creating/editing a listing —
-  it no longer hides at the bottom of the long editor, and it is no
-  longer labelled only "Create show". If title/price is missing, the
-  button shows the reason right above it ("Add a starting price
-  above ₹0 to save."). Errors and the "Saved ✓" confirmation appear
-  next to the button, not at the top of the page.
-- Saving listings no longer needs a show title first: tap
-  **Save listing** and your show is created with the listings
-  (default title from your first listing).
-- Price accepts how you type it: `₹13,995`, `13,995`, `Rs. 499`.
-- **Recorded YouTube video per listing**: listing editor has
-  **YouTube video link (optional)** — paste your channel video
-  (youtube.com/watch, youtu.be, shorts or live link). Preview shows
-  in the editor; Remove video clears it. Buyers see
-  **Watch product video · recorded** (thumbnail + play, no autoplay)
-  on the pinned product in the live room and in the Shop sheet.
-  It never replaces or covers your live camera/chat. Web plays
-  inline; phone app opens the YouTube link.
-- Footer **ShopOn v1.0.19**, versionCode/buildNumber 20.
-- One new migration `0012_listing_youtube` (adds youtube_url column;
-  runs automatically on Railway deploy). No new dependency, no new
+## What changed in v1.0.20
+Your screenshot showed everything stacked mid-screen: the
+Product image / My camera panel sat on top of the welcome chat
+line, the Say something composer and the pinned Nike row, and the
+recorded-video banner was a huge full-width block pushing
+Go Live to the bottom edge. Root cause: the camera setup panel
+was positioned mid-stage (bottom:258) exactly where the bottom
+stack grows upward, and the "compact" video was still a
+full-width banner.
+
+Fixed with clean zones (seller setup + live + buyer, web + phone,
+dark + light):
+- **Header zone** (top): store, viewer pill, Giveaway — unchanged,
+  now with a dark top scrim so white text stays readable over
+  light product photos.
+- **Camera setup zone**: Product image / My camera toggle +
+  Allow camera & go live now sit compactly below the header at
+  the top of the stage, never over chat/composer/pinned. Help
+  text is one short line. During live only compact mic/camera
+  icons show, as before.
+- **Chat zone**: transparent, bottom-left, capped height (shorter
+  during seller setup), always above the composer — welcome line
+  inside it, never overlapping toggle/pinned/video.
+- **Pinned product row**: one clean row — thumbnail, UP NEXT /
+  LIVE ITEM, title, price, timer. No red pill over it.
+- **Recorded video**: compact row in the live room (small
+  thumbnail + "Watch product video · Recorded · YouTube").
+  Tap opens the player as a sheet above the bottom buttons;
+  Close video returns. It never pushes Go Live/Bid off-screen.
+- **Bottom action zone**: Go Live (seller setup) / Bid +
+  composer + heart (buyer) always visible at the bottom.
+- Footer **ShopOn v1.0.20**, versionCode/buildNumber 21.
+  No backend change, no migration, no new dependency, no new
   Railway variable.
 
-## Included from v1.0.18 / v1.0.17 / v1.0.16
+## Included from v1.0.19 / v1.0.18 / v1.0.17 / v1.0.16
+- Sticky yellow **Save listing** button + plain save reasons;
+  price accepts `₹13,995` / `13,995` / `Rs. 499`.
+- Recorded YouTube video per listing (editor link + preview).
 - Become a Seller (Account → Become a Seller, same login).
-- Login tabs **Log in | Sign up | Demo**; real Google login once the
-  client ID is added (setup below), setup-pending message before.
-- Upload-a-picture AI title/description/category + Retry; product
-  URL import fills title/description/category, page price chip only.
+- Login tabs **Log in | Sign up | Demo**; real Google login once
+  the client ID is added (setup below).
+- Upload-a-picture AI title/description/category + Retry;
+  product URL import fills title/description/category.
 
 ## Apply
 1. Unzip over `D:\Twinn.live\whatnot-commercial` (overwrite).
-2. No install step needed for v1.0.19 (no new dependencies). If you
-   skipped v1.0.18's install, run once in `mobile`:
-   `npm install --legacy-peer-deps`
+2. No install step needed for v1.0.20. If you skipped v1.0.18's
+   install, run once in `mobile`: `npm install --legacy-peer-deps`
 3. `git status --short` from `D:\Twinn.live\whatnot-commercial`
-   must list exactly 16 files:
-   - Modified: `APPLY-THIS-ONE.md`, `backend/app/models.py`,
-     `backend/app/shows.py`, `mobile/app.json`, `mobile/src/api.ts`,
-     `mobile/src/components/ItemGallery.tsx`,
-     `mobile/src/components/LiveRoomChrome.tsx`,
-     `mobile/src/components/LiveSheets.tsx`,
-     `mobile/src/screens/AccountScreen.tsx`,
-     `mobile/src/screens/LiveRoomScreen.native.tsx`,
-     `mobile/src/screens/LiveRoomScreen.web.tsx`,
-     `mobile/src/screens/SellerStudioScreen.tsx`
-   - New: `backend/alembic/versions/0012_listing_youtube.py`,
-     `backend/tests/test_listing_save.py`,
-     `mobile/src/components/WatchProductVideo.tsx`,
-     `mobile/src/youtube.ts`
+   must list exactly 9 modified files, no new files:
+   `APPLY-THIS-ONE.md`, `mobile/app.json`,
+   `mobile/src/components/LiveCamera.web.tsx`,
+   `mobile/src/components/LiveKitStage.native.tsx`,
+   `mobile/src/components/LiveRoomChrome.tsx`,
+   `mobile/src/components/WatchProductVideo.tsx`,
+   `mobile/src/screens/AccountScreen.tsx`,
+   `mobile/src/screens/LiveRoomScreen.native.tsx`,
+   `mobile/src/screens/LiveRoomScreen.web.tsx`
    Stop and report if `.env`, dump or celerybeat files appear.
 4. Stage those named files only, commit
-   `"save listing youtube video v1.0.19"`, push. Railway redeploys
-   and runs the migration automatically.
+   `"live room overlay zones v1.0.20"`, push. Railway redeploys
+   (frontend-only change; backend untouched).
 
 ## Google login setup (only if not done yet, free, one time)
 console.cloud.google.com → OAuth consent screen External, app
@@ -70,21 +76,15 @@ trailing-slash variants. Client ID → Railway `GOOGLE_CLIENT_ID` and
 Expo/Netlify `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Never share the secret.
 
 ## Test in browser (exact retest)
-1. Start Expo web with the Railway env vars, hard-refresh
-   (Ctrl+Shift+R), Account footer must say **ShopOn v1.0.19**.
-2. Login as seller → Sell → Listings tab. The yellow
-   **Save listing** button must be pinned at the bottom, always
-   visible while scrolling the editor. With empty title/price it
-   shows the reason above the button.
-3. Fill title + price (try `₹13,995`), upload a picture or import
-   the Nike URL, paste a YouTube link into
-   **YouTube video link (optional)** — thumbnail preview appears.
-4. Tap **Save listing** → "Saved ✓ … listings in …" next to the
-   button and the listing appears in the queue immediately.
-5. Buyer window: open the show/live room → pinned product shows
-   **Watch product video · recorded** → tap → video plays inline
-   (web). Shop sheet row shows it too.
-6. If anything fails, screenshot the message next to the Save
-   listing button — it now says the exact reason.
-7. Then rebuild the APK once (EAS preview) and test camera both
-   roles + footer v1.0.19 on the phone.
+1. Hard-refresh (Ctrl+Shift+R), Account footer **ShopOn v1.0.20**.
+2. Seller: open your show (not live yet). Product image / My
+   camera panel is at the TOP below your store name; welcome chat
+   + Say something + pinned Nike row + compact Watch product
+   video row + red Go Live are separate rows at the bottom,
+   nothing overlapping. Screenshot this seller setup screen.
+3. Tap **Watch product video** row → player sheet opens above
+   Go Live → Close video returns to the compact row.
+4. Buyer window (second/incognito): join the show, screenshot
+   buyer view — chat/composer/pinned/video/Bid in clean rows.
+5. Then rebuild the APK once (EAS preview) and test camera both
+   roles + footer v1.0.20 on the phone.
