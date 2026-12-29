@@ -14,6 +14,7 @@ import { apiRequest } from "../api";
 import { useAuth } from "../auth";
 import { Avatar } from "./Avatar";
 import { ItemImage } from "./ItemImage";
+import { WatchProductVideo } from "./WatchProductVideo";
 import type { ChatMessage } from "../hooks/useAuctionSocket";
 import { ButtonLoader } from "./ShopOnLoader";
 
@@ -419,6 +420,7 @@ type PinnedProps = {
   statusLabel: string;
   conditionLabel?: string | null;
   boosted?: boolean;
+  youtubeUrl?: string | null;
 };
 
 /** Compact pinned-product overlay: thumb, title, price, timer. */
@@ -431,8 +433,10 @@ export function PinnedProductOverlay({
   statusLabel,
   conditionLabel,
   boosted,
+  youtubeUrl,
 }: PinnedProps) {
   return (
+    <View style={{ gap: 6 }}>
     <View style={[styles.pinnedCard, boosted && styles.pinnedCardBoosted]}>
       <View style={styles.pinnedThumb}>
         <ItemImage imageUrl={imageUrl} title={title} height={54} />
@@ -462,6 +466,8 @@ export function PinnedProductOverlay({
         ) : null}
         <Text style={styles.pinnedTimer}>{timerLabel}</Text>
       </View>
+    </View>
+    {youtubeUrl ? <WatchProductVideo youtubeUrl={youtubeUrl} compact /> : null}
     </View>
   );
 }

@@ -1,93 +1,90 @@
-# ShopOn v1.0.18 — Become a Seller + Demo tab + Google login (apply this one)
+# ShopOn v1.0.19 — Save listing button + YouTube product video (apply this one)
 
-Supersedes v1.0.17 and v1.0.16 zips and everything before. Apply
-only this zip over your current v1.0.15 tree (it includes the
-v1.0.16 URL-import title/description fix and v1.0.17 login/upload
-work — skip those zips).
+Supersedes v1.0.18 and everything before. Apply only this zip over
+your current v1.0.18 tree.
 
-## What changed in v1.0.18
-- **Become a Seller**: logged in with email or Google as a buyer?
-  Account → **Become a Seller** → confirm. Same account, same
-  login, no new sign-up. Sell tab and Seller Studio appear
-  immediately, no re-login. You can still buy and bid in other
-  sellers' shows (only bidding on your own item is blocked).
-- Sign up choice is clearer and shown first, before Google/email:
-  **I want to buy** / **I want to sell**. Picked buy by mistake?
-  Become a Seller from Account later.
-- Footer **ShopOn v1.0.18**, versionCode/buildNumber 19.
-- No new migration, no new Railway variable for this change.
+## What changed in v1.0.19
+- **Save listing button is now always visible**: a big yellow
+  **Save listing** button is pinned at the bottom of Seller Studio
+  (above the tab bar) whenever you are creating/editing a listing —
+  it no longer hides at the bottom of the long editor, and it is no
+  longer labelled only "Create show". If title/price is missing, the
+  button shows the reason right above it ("Add a starting price
+  above ₹0 to save."). Errors and the "Saved ✓" confirmation appear
+  next to the button, not at the top of the page.
+- Saving listings no longer needs a show title first: tap
+  **Save listing** and your show is created with the listings
+  (default title from your first listing).
+- Price accepts how you type it: `₹13,995`, `13,995`, `Rs. 499`.
+- **Recorded YouTube video per listing**: listing editor has
+  **YouTube video link (optional)** — paste your channel video
+  (youtube.com/watch, youtu.be, shorts or live link). Preview shows
+  in the editor; Remove video clears it. Buyers see
+  **Watch product video · recorded** (thumbnail + play, no autoplay)
+  on the pinned product in the live room and in the Shop sheet.
+  It never replaces or covers your live camera/chat. Web plays
+  inline; phone app opens the YouTube link.
+- Footer **ShopOn v1.0.19**, versionCode/buildNumber 20.
+- One new migration `0012_listing_youtube` (adds youtube_url column;
+  runs automatically on Railway deploy). No new dependency, no new
+  Railway variable.
 
-## Included from v1.0.17 / v1.0.16
-- Login tabs **Log in | Sign up | Demo**; social on top, email
-  below, demo accounts only on the Demo tab.
-- **Google login is real** once the client ID below is added;
-  before that it honestly says setup pending, never demo fallback.
-  Facebook/Apple say setup pending.
-- Upload-a-picture AI identification on every photo path (capture,
-  gallery/file upload, cover tap, Regenerate/Retry), large-photo
-  resize, Gemini model fallback on 404, plain reason + Retry.
-- Product URL import always fills title + description + category
-  from the page when AI is unavailable; page price is a chip only.
-- New mobile dependencies: expo-auth-session, expo-web-browser,
-  expo-crypto (install step below). Backend PyJWT[crypto].
+## Included from v1.0.18 / v1.0.17 / v1.0.16
+- Become a Seller (Account → Become a Seller, same login).
+- Login tabs **Log in | Sign up | Demo**; real Google login once the
+  client ID is added (setup below), setup-pending message before.
+- Upload-a-picture AI title/description/category + Retry; product
+  URL import fills title/description/category, page price chip only.
 
 ## Apply
 1. Unzip over `D:\Twinn.live\whatnot-commercial` (overwrite).
-2. Install mobile dependencies FIRST:
-   ```powershell
-   cd D:\Twinn.live\whatnot-commercial\mobile
-   npm install --legacy-peer-deps
-   ```
+2. No install step needed for v1.0.19 (no new dependencies). If you
+   skipped v1.0.18's install, run once in `mobile`:
+   `npm install --legacy-peer-deps`
 3. `git status --short` from `D:\Twinn.live\whatnot-commercial`
-   must list exactly the files in the delivery message (vs your
-   pushed v1.0.15). Stop and report if `.env`, dump or celerybeat
-   files appear.
-4. Stage named files only (exact block in delivery message),
-   commit `"become seller demo tab google v1.0.18"`, push.
-   Railway redeploys automatically.
+   must list exactly 16 files:
+   - Modified: `APPLY-THIS-ONE.md`, `backend/app/models.py`,
+     `backend/app/shows.py`, `mobile/app.json`, `mobile/src/api.ts`,
+     `mobile/src/components/ItemGallery.tsx`,
+     `mobile/src/components/LiveRoomChrome.tsx`,
+     `mobile/src/components/LiveSheets.tsx`,
+     `mobile/src/screens/AccountScreen.tsx`,
+     `mobile/src/screens/LiveRoomScreen.native.tsx`,
+     `mobile/src/screens/LiveRoomScreen.web.tsx`,
+     `mobile/src/screens/SellerStudioScreen.tsx`
+   - New: `backend/alembic/versions/0012_listing_youtube.py`,
+     `backend/tests/test_listing_save.py`,
+     `mobile/src/components/WatchProductVideo.tsx`,
+     `mobile/src/youtube.ts`
+   Stop and report if `.env`, dump or celerybeat files appear.
+4. Stage those named files only, commit
+   `"save listing youtube video v1.0.19"`, push. Railway redeploys
+   and runs the migration automatically.
 
-## Google login setup (free, one time, only you can do this)
-1. console.cloud.google.com → project (e.g. "ShopOn"). No
-   billing/card needed for OAuth.
-2. APIs & Services → OAuth consent screen → External → app name
-   "ShopOn", your email as contact → Save. Add your Gmail as a
-   Test user.
-3. Credentials → Create credentials → OAuth client ID →
-   **Web application** "ShopOn Web":
-   - Origins: `http://localhost:8081`,
-     `https://twinn-live.netlify.app`
-   - Redirect URIs: those two plus trailing-slash variants.
-4. Client ID (public, not a secret; never share the secret, it is
-   not needed): Railway Variables `GOOGLE_CLIENT_ID`, Expo window
-   `$env:EXPO_PUBLIC_GOOGLE_CLIENT_ID="<client id>"`, Netlify env
-   later, EAS env later. Android/iOS client IDs later for APK/IPA
-   (package/bundle `live.twinn.app`).
+## Google login setup (only if not done yet, free, one time)
+console.cloud.google.com → OAuth consent screen External, app
+"ShopOn", your Gmail as Test user → Credentials → OAuth client ID →
+**Web application**: origins `http://localhost:8081`,
+`https://twinn-live.netlify.app`; redirects those two plus
+trailing-slash variants. Client ID → Railway `GOOGLE_CLIENT_ID` and
+Expo/Netlify `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Never share the secret.
 
-## Test (browser)
-```powershell
-cd D:\Twinn.live\whatnot-commercial\mobile
-$env:EXPO_PUBLIC_API_URL="https://twinn-live-api-production-f2d13016.up.railway.app"
-$env:EXPO_PUBLIC_WS_URL="wss://twinn-live-api-production-f2d13016.up.railway.app"
-$env:EXPO_PUBLIC_GOOGLE_CLIENT_ID="<client id>"
-npx expo start --web --clear
-```
-Open http://localhost:8081, hard-refresh Ctrl+Shift+R:
-1. Account footer **ShopOn v1.0.18**.
-2. Log in with your email (buyer) → Account → **Become a
-   Seller** → confirm → success message, Sell tab appears,
-   Seller Studio opens. No re-login.
-3. Sign up tab: "I want to buy / I want to sell" shown first.
-4. Demo tab: Demo Buyer and Demo Seller both sign in; Log in tab
-   has no demo.
-5. Google login lands as you after client ID setup
-   (setup-pending message before).
-6. Seller Studio → upload a picture → "Identifying your
-   product…" → title + description + category fill, editable.
-   Screenshot back either the filled fields or the plain AI
-   reason + Retry.
-7. Paste the Nike product URL → Import → photo + title +
-   description + Sneakers + price chip. Book capture → Books.
-
-Then APK once: `npm install --legacy-peer-deps` in mobile,
-`eas build --platform android --profile preview`, uninstall old,
-install, footer v1.0.18 + seller Allow / buyer Watch test.
+## Test in browser (exact retest)
+1. Start Expo web with the Railway env vars, hard-refresh
+   (Ctrl+Shift+R), Account footer must say **ShopOn v1.0.19**.
+2. Login as seller → Sell → Listings tab. The yellow
+   **Save listing** button must be pinned at the bottom, always
+   visible while scrolling the editor. With empty title/price it
+   shows the reason above the button.
+3. Fill title + price (try `₹13,995`), upload a picture or import
+   the Nike URL, paste a YouTube link into
+   **YouTube video link (optional)** — thumbnail preview appears.
+4. Tap **Save listing** → "Saved ✓ … listings in …" next to the
+   button and the listing appears in the queue immediately.
+5. Buyer window: open the show/live room → pinned product shows
+   **Watch product video · recorded** → tap → video plays inline
+   (web). Shop sheet row shows it too.
+6. If anything fails, screenshot the message next to the Save
+   listing button — it now says the exact reason.
+7. Then rebuild the APK once (EAS preview) and test camera both
+   roles + footer v1.0.19 on the phone.

@@ -27,6 +27,8 @@ import { ButtonLoader } from "../components/ShopOnLoader";
 import { ListingRowsSkeleton, ListRowsSkeleton } from "../components/Skeleton";
 import { useAuth } from "../auth";
 import { BottomTabBar } from "../components/BottomTabBar";
+import { WatchProductVideo } from "../components/WatchProductVideo";
+import { parseYouTubeVideoId } from "../youtube";
 import { card, colors, input, radii, spacing, typography, themedStyles } from "../theme";
 
 type Props = {
@@ -43,6 +45,7 @@ type ListingDraft = {
   description: string;
   image_url: string;
   image_urls: string[];
+  youtube_url: string;
   starting_price: string;
   min_increment: string;
   quantity: string;
@@ -106,6 +109,7 @@ const emptyDraft = (listing_type: ListingType = "auction"): ListingDraft => ({
   description: "",
   image_url: "",
   image_urls: [],
+  youtube_url: "",
   starting_price: "",
   min_increment: "1.00",
   quantity: "1",
@@ -127,6 +131,7 @@ function draftFromItem(item: ShowItem): ListingDraft {
     description: item.description ?? "",
     image_url: item.image_url ?? "",
     image_urls: item.image_urls?.length ? item.image_urls : item.image_url ? [item.image_url] : [],
+    youtube_url: item.youtube_url ?? "",
     starting_price: item.starting_price ?? "",
     min_increment: item.min_increment ?? "1.00",
     quantity: String(item.quantity ?? 1),
@@ -147,12 +152,53 @@ function draftFromItem(item: ShowItem): ListingDraft {
   };
 }
 
+/** Price as sellers type it: ₹13,995 / Rs. 499 / 13,995 all parse. */
+export function parseMoney(value: string): number {
+  const cleaned = value
+    .trim()
+    .replace(/₹/g, "")
+    .replace(/,/g, "")
+    .replace(/\s+/g, "")
+    .replace(/^rs\.?/i, "");
+  return cleaned ? Number(cleaned) : NaN;
+}
+
+/** Why Save is disabled, in plain words; "" when ready to save. */
+export function listingMissingReason(draft: ListingDraft): string {
+  if (!draft.title.trim()) return "Add a listing title to save.";
+  if (draft.title.trim().length > 200)
+    return "Title is too long — shorten it to 200 characters to save.";
+  if (draft.listing_type !== "giveaway") {
+    const price = parseMoney(draft.starting_price);
+    if (!Number.isFinite(price) || price <= 0)
+      return draft.listing_type === "buy_now"
+        ? "Add a Buy Now price above ₹0 to save."
+        : "Add a starting price above ₹0 to save.";
+  }
+  if (draft.youtube_url.trim() && !parseYouTubeVideoId(draft.youtube_url))
+    return "YouTube link is not valid — fix it or clear the field to save.";
+  return "";
+}
+
 /** Validate one editor draft into the backend listing payload
  * (AuctionItemInput / ListingUpdateRequest share these fields).
  * Blank shipping fields are omitted: on create the backend inherits
  * the seller's shipping settings, on edit they stay unchanged. */
 function draftToPayload(draft: ListingDraft, label: string) {
   if (!draft.title.trim()) throw new Error(`Enter a title for ${label}`);
+  if (draft.title.trim().length > 200)
+    throw new Error(`Title for ${label} is too long — shorten it to 200 characters`);
+  for (const url of draft.image_urls) {
+    const trimmed = url.trim();
+    if (
+      trimmed &&
+      !trimmed.startsWith("https://") &&
+      !trimmed.startsWith("http://") &&
+      !trimmed.startsWith("/uploads/listings/")
+    ) {
+      throw new Error(`Photo for ${label} is not saved yet — re-upload it, then save`);
+    }
+  }
   const imageUrl = draft.image_url.trim();
   if (
     imageUrl &&
@@ -162,7 +208,13 @@ function draftToPayload(draft: ListingDraft, label: string) {
   ) {
     throw new Error(`Image URL for ${label} must start with http:// or https://, or use Take photo`);
   }
-  const price = Number(draft.starting_price);
+  const youtubeUrl = draft.youtube_url.trim();
+  if (youtubeUrl && !parseYouTubeVideoId(youtubeUrl)) {
+    throw new Error(
+      `YouTube video link for ${label} is not valid — paste a youtube.com/watch, youtu.be, shorts or live link, or clear the field`,
+    );
+  }
+  const price = parseMoney(draft.starting_price);
   if (draft.listing_type !== "giveaway" && (!Number.isFinite(price) || price <= 0)) {
     throw new Error(
       draft.listing_type === "buy_now"
@@ -170,7 +222,7 @@ function draftToPayload(draft: ListingDraft, label: string) {
         : `Enter a starting price above 0 for ${label}`,
     );
   }
-  const minIncrement = Number(draft.min_increment || "1");
+  const minIncrement = parseMoney(draft.min_increment || "1");
   if (!Number.isFinite(minIncrement) || minIncrement <= 0) {
     throw new Error(`Enter a valid minimum increment for ${label}`);
   }
@@ -186,7 +238,7 @@ function draftToPayload(draft: ListingDraft, label: string) {
   }
   let shippingCostCents: number | undefined;
   if (draft.shipping_cost.trim()) {
-    const cost = Number(draft.shipping_cost);
+    const cost = parseMoney(draft.shipping_cost);
     if (!Number.isFinite(cost) || cost < 0) {
       throw new Error(`Enter a valid shipping cost for ${label}`);
     }
@@ -204,6 +256,7 @@ function draftToPayload(draft: ListingDraft, label: string) {
     description: draft.description.trim() || null,
     image_url: (draft.image_url || draft.image_urls[0] || imageUrl) || null,
     image_urls: draft.image_urls.length ? draft.image_urls : imageUrl ? [imageUrl] : [],
+    youtube_url: youtubeUrl || null,
     starting_price:
       draft.listing_type === "giveaway" ? "0" : String(price),
     min_increment: String(minIncrement),
@@ -302,6 +355,9 @@ export function SellerStudioScreen({ showId }: Props) {
   const [demoToolsOpen, setDemoToolsOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  // Feedback shown inside the sticky Save bar, next to the button —
+  // the top-of-page message is off-screen while editing a listing.
+  const [saveFeedback, setSaveFeedback] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [followerCount, setFollowerCount] = useState<number | null>(null);
@@ -496,15 +552,18 @@ export function SellerStudioScreen({ showId }: Props) {
     }, [managedShowId]),
   );
 
-  const submit = async (action: () => Promise<void>) => {
+  const submit = async (action: () => Promise<void>, nearSave = false) => {
     setBusy(true);
     setError("");
     setMessage("");
+    if (nearSave) setSaveFeedback(null);
     try {
       if (!authToken) throw new Error("Log in to continue.");
       await action();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Request failed");
+      const text = reason instanceof Error ? reason.message : "Request failed";
+      setError(text);
+      if (nearSave) setSaveFeedback({ kind: "error", text });
     } finally {
       setBusy(false);
     }
@@ -512,7 +571,6 @@ export function SellerStudioScreen({ showId }: Props) {
 
   const schedule = () =>
     submit(async () => {
-      if (!showTitle.trim()) throw new Error("Enter a show title in Show setup");
       let startsAt: string | undefined;
       if (scheduleDate.trim() || scheduleTime.trim()) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduleDate.trim())) {
@@ -538,13 +596,20 @@ export function SellerStudioScreen({ showId }: Props) {
       ]
         .filter(Boolean)
         .join("\n");
+      // No show title typed? Save anyway with a clear default —
+      // a missing show title must never block saving listings.
+      const effectiveShowTitle =
+        showTitle.trim() ||
+        (preparedItems[0]?.title
+          ? `${preparedItems[0].title} — live`.slice(0, 200)
+          : "My ShopOn live show");
       const result = await apiRequest<{ show_id: string; title: string }>(
         "/api/shows",
         authToken,
         {
           method: "POST",
           body: JSON.stringify({
-            title: showTitle.trim(),
+            title: effectiveShowTitle,
             description,
             currency: "INR",
             ...(startsAt ? { starts_at: startsAt } : {}),
@@ -558,11 +623,12 @@ export function SellerStudioScreen({ showId }: Props) {
       setManagedShowId(result.show_id);
       setManagedTitle(result.title);
       await refreshShowItems(result.show_id).catch(() => undefined);
-      setTab("live");
-      setMessage(
-        `Created "${result.title}"${startsAt ? ` scheduled for ${new Date(startsAt).toLocaleString()}` : ""}. Add/edit listings, order the queue, then tap Go Live.`,
-      );
-    });
+      setListingFilter("all");
+      setTab("listings");
+      const savedText = `Saved ✓ ${preparedItems.length} listing${preparedItems.length === 1 ? "" : "s"} in "${result.title}". They are in the queue below — tap Go Live when ready.`;
+      setMessage(savedText);
+      setSaveFeedback({ kind: "success", text: savedText });
+    }, true);
 
   const useDemoShow = () =>
     submit(async () => {
@@ -636,11 +702,18 @@ export function SellerStudioScreen({ showId }: Props) {
       );
       setAdding(false);
       setAddDraft(emptyDraft(addDraft.listing_type));
-      await refreshShowItems(managedShowId).catch(() => undefined);
-      setMessage(
-        `Added ${listingTypeLabel(created.listing_type)} listing "${created.title}".`,
+      setListingFilter("all");
+      // Show it immediately even if the refresh fails.
+      setShowItems((current) =>
+        current.some((item) => item.item_id === created.item_id)
+          ? current
+          : [...current, created],
       );
-    });
+      await refreshShowItems(managedShowId).catch(() => undefined);
+      const savedText = `Saved ✓ "${created.title}" is in the listings queue.`;
+      setMessage(savedText);
+      setSaveFeedback({ kind: "success", text: savedText });
+    }, true);
 
   const saveEdit = () =>
     submit(async () => {
@@ -652,9 +725,14 @@ export function SellerStudioScreen({ showId }: Props) {
         { method: "PATCH", body: JSON.stringify(payload) },
       );
       setEditingId(null);
+      setShowItems((current) =>
+        current.map((item) => (item.item_id === updated.item_id ? updated : item)),
+      );
       await refreshShowItems(managedShowId).catch(() => undefined);
-      setMessage(`Saved "${updated.title}".`);
-    });
+      const savedText = `Saved ✓ "${updated.title}" updated in the queue.`;
+      setMessage(savedText);
+      setSaveFeedback({ kind: "success", text: savedText });
+    }, true);
 
   const deleteListing = (item: ShowItem) => {
     if (deleteConfirmId !== item.item_id) {
@@ -933,6 +1011,25 @@ export function SellerStudioScreen({ showId }: Props) {
           : pendingSummary
             ? `Not live — ${pendingSummary}. Tap Go Live to start the first queued product.`
             : "Not live yet — tap Go Live and the first queued product goes live for buyers.";
+
+  // Sticky Save bar context: whenever a listing editor is on screen
+  // (new-show drafts, add listing, edit listing) a prominent
+  // "Save listing" button stays pinned above the bottom tab bar,
+  // so it can never hide below the fold of the long editor.
+  const saveContext: { reason: string; onSave: () => void } | null =
+    tab !== "listings"
+      ? null
+      : !managedShowId
+        ? {
+            reason:
+              drafts.map(listingMissingReason).find(Boolean) ?? "",
+            onSave: () => void schedule(),
+          }
+        : adding
+          ? { reason: listingMissingReason(addDraft), onSave: () => void addListing() }
+          : editingId
+            ? { reason: listingMissingReason(editDraft), onSave: () => void saveEdit() }
+            : null;
 
   const visibleListings = showItems.filter((item) => {
     if (listingFilter === "all") return true;
@@ -1315,7 +1412,7 @@ export function SellerStudioScreen({ showId }: Props) {
                   <Text style={styles.itemHeading}>New listing</Text>
                   <ListingEditor draft={addDraft} onChange={setAddDraft} accessToken={authToken} existingCategories={existingCategories} onCreateCategory={createSellerCategory} />
                   <ActionButton
-                    title="Add listing to show"
+                    title="Save listing"
                     accent
                     disabled={busy || showEnded}
                     onPress={() => void addListing()}
@@ -1351,6 +1448,9 @@ export function SellerStudioScreen({ showId }: Props) {
                 Mix Auction (60s timed, sudden death), Buy Now (fixed
                 price, quantity) and Giveaway (free prize) listings.
                 Blank shipping fields inherit your Shipping tab defaults.
+                When title and price are filled, tap the yellow
+                Save listing button pinned at the bottom — it creates
+                your show with these listings.
               </Text>
               {drafts.map((draft, index) => (
                 <View key={index} style={styles.editorBox}>
@@ -1400,7 +1500,7 @@ export function SellerStudioScreen({ showId }: Props) {
                 switch on.
               </Text>
               <ActionButton
-                title="Create show"
+                title="Save listing"
                 accent
                 disabled={busy}
                 onPress={() => void schedule()}
@@ -1762,6 +1862,45 @@ export function SellerStudioScreen({ showId }: Props) {
           )
         ) : null}
       </ScrollView>
+      {saveContext ? (
+        <View style={styles.saveBar}>
+          <View style={styles.saveBarInner}>
+            {saveFeedback ? (
+              <Text
+                accessibilityRole="alert"
+                style={saveFeedback.kind === "error" ? styles.saveBarError : styles.saveBarSuccess}
+              >
+                {saveFeedback.text}
+              </Text>
+            ) : saveContext.reason ? (
+              <Text style={styles.saveBarReason}>{saveContext.reason}</Text>
+            ) : (
+              <Text style={styles.saveBarReason}>
+                {!managedShowId
+                  ? "Save listing creates your show with these listings."
+                  : "Ready — tap Save listing."}
+              </Text>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save listing"
+              accessibilityState={{ disabled: busy || Boolean(saveContext.reason) }}
+              disabled={busy || Boolean(saveContext.reason)}
+              onPress={saveContext.onSave}
+              style={({ pressed }) => [
+                styles.saveBarButton,
+                (busy || Boolean(saveContext.reason)) && styles.disabled,
+                pressed && styles.pressed,
+              ]}
+            >
+              {busy ? <ButtonLoader /> : null}
+              <Text style={styles.saveBarButtonText}>
+                {busy ? "Saving…" : "Save listing"}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       <BottomTabBar active="sell" />
     </View>
   );
@@ -2076,6 +2215,40 @@ function ListingEditor({
         placeholderTextColor={colors.muted}
         style={[styles.input, styles.imageUrlInput]}
       />
+      <Text style={styles.fieldLabel}>YouTube video link (optional)</Text>
+      <TextInput
+        value={draft.youtube_url}
+        onChangeText={(youtube_url) => set({ youtube_url })}
+        accessibilityLabel="YouTube video link (optional)"
+        placeholder="Paste your YouTube video link — buyers can watch it"
+        autoCapitalize="none"
+        keyboardType="url"
+        placeholderTextColor={colors.muted}
+        style={styles.input}
+      />
+      {draft.youtube_url.trim() ? (
+        parseYouTubeVideoId(draft.youtube_url) ? (
+          <>
+            <WatchProductVideo youtubeUrl={draft.youtube_url} compact />
+            <View style={styles.chipRow}>
+              <Chip
+                label="Remove video"
+                selected={false}
+                onPress={() => set({ youtube_url: "" })}
+              />
+            </View>
+            <Text style={styles.meta}>
+              Buyers see this as a recorded product video. It never
+              replaces your live camera.
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.error}>
+            That YouTube link is not valid — paste a youtube.com/watch,
+            youtu.be, shorts or live link, or clear the field.
+          </Text>
+        )
+      ) : null}
       <View style={styles.row}>
         {draft.listing_type !== "giveaway" ? (
           <View style={styles.halfInput}>
@@ -2545,4 +2718,32 @@ const styles = themedStyles(() => StyleSheet.create({
     backgroundColor: "#fef2f2",
   },
   error: { color: colors.danger, fontWeight: "700", fontSize: 12, lineHeight: 17 },
+  saveBar: {
+    borderTopWidth: 1,
+    borderTopColor: colors.borderStrong,
+    backgroundColor: colors.background,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  saveBarInner: {
+    width: "100%",
+    maxWidth: 430,
+    alignSelf: "center",
+    gap: 6,
+  },
+  saveBarReason: { color: colors.muted, fontSize: 11, lineHeight: 15, textAlign: "center" },
+  saveBarError: { color: colors.danger, fontWeight: "700", fontSize: 12, lineHeight: 16, textAlign: "center" },
+  saveBarSuccess: { color: colors.success, fontWeight: "700", fontSize: 12, lineHeight: 16, textAlign: "center" },
+  saveBarButton: {
+    minHeight: 52,
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: radii.pill,
+    paddingHorizontal: 18,
+    backgroundColor: colors.yellow,
+  },
+  saveBarButtonText: { color: colors.onYellow, fontWeight: "800", fontSize: 14 },
 }));

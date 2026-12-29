@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 
 import { colors, radii, spacing, themedStyles } from "../theme";
 import { ItemImage } from "./ItemImage";
+import { WatchProductVideo } from "./WatchProductVideo";
 import { conditionLabel, formatPrice, itemStatusLabel, listingTypeLabel, listingTypeOf, shippingLabel } from "./ItemGallery";
 import type { ShowItem } from "./ItemGallery";
 import { CurrencySelector, EstimateText, useCurrency } from "../currency";
@@ -602,6 +603,9 @@ export function ShopSheet({
                   {isActive ? " · LIVE" : ` · ${itemStatusLabel(item.status)}`}
                 </Text>
                 {ship ? <Text style={styles.rowSub}>{ship}</Text> : null}
+                {item.youtube_url ? (
+                  <WatchProductVideo youtubeUrl={item.youtube_url} compact />
+                ) : null}
                 {Number(price) > 0 ? (
                   <EstimateText inrAmount={Number(price)} style={styles.estimateDark} />
                 ) : null}

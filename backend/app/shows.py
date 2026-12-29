@@ -4,11 +4,13 @@ import json
 import hmac
 import logging
 import os
+import re
 import secrets
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -86,6 +88,63 @@ async def get_db() -> AsyncSession:
         yield session
 
 
+def _clean_money(value):
+    """Accept prices as sellers type them: ₹13,995 / Rs. 499 / 13,995."""
+    if isinstance(value, str):
+        cleaned = (
+            value.strip()
+            .replace("₹", "")
+            .replace(",", "")
+            .replace(" ", "")
+        )
+        if cleaned.lower().startswith("rs."):
+            cleaned = cleaned[3:]
+        elif cleaned.lower().startswith("rs"):
+            cleaned = cleaned[2:]
+        return cleaned or value
+    return value
+
+
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def parse_youtube_video_id(value) -> str | None:
+    """Video ID from watch/youtu.be/shorts/live/embed links, else None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if _YOUTUBE_ID_RE.match(text):
+        return text
+    try:
+        parsed = urlparse(text if "://" in text else f"https://{text}")
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    parts = [part for part in parsed.path.split("/") if part]
+    candidate = None
+    if host == "youtu.be" and parts:
+        candidate = parts[0]
+    elif host in ("youtube.com", "youtube-nocookie.com", "music.youtube.com"):
+        if parts and parts[0] == "watch":
+            candidate = parse_qs(parsed.query).get("v", [None])[0]
+        elif len(parts) >= 2 and parts[0] in ("shorts", "live", "embed", "v"):
+            candidate = parts[1]
+    return candidate if candidate and _YOUTUBE_ID_RE.match(candidate) else None
+
+
+def _clean_youtube_url(value):
+    """Canonical watch URL, None when empty; plain error when invalid."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    video_id = parse_youtube_video_id(value)
+    if not video_id:
+        raise ValueError(
+            "YouTube video link is not valid — paste a youtube.com/watch, "
+            "youtu.be, shorts or live link"
+        )
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
 def _clean_image_url(value):
     if value is None:
         return None
@@ -118,6 +177,7 @@ class AuctionItemInput(BaseModel):
     description: str | None = None
     image_url: str | None = Field(default=None, max_length=2048)
     image_urls: list[str] = Field(default_factory=list, max_length=8)
+    youtube_url: str | None = Field(default=None, max_length=500)
     starting_price: Decimal = Field(default=Decimal("0.00"), ge=0)
     min_increment: Decimal = Field(default=Decimal("1.00"), gt=0)
     weight: Decimal = Field(default=Decimal("0.000"), ge=0)
@@ -147,6 +207,21 @@ class AuctionItemInput(BaseModel):
         cleaned = [_clean_image_url(v) for v in value]
         return [v for v in cleaned if v][:8]
 
+    @field_validator("starting_price", "min_increment", mode="before")
+    @classmethod
+    def _validate_money(cls, value):
+        return _clean_money(value)
+
+    @field_validator("condition", mode="before")
+    @classmethod
+    def _validate_condition(cls, value):
+        return value or None
+
+    @field_validator("youtube_url", mode="before")
+    @classmethod
+    def _validate_youtube_url(cls, value):
+        return _clean_youtube_url(value)
+
     @model_validator(mode="after")
     def _validate_price_for_type(self):
         if self.listing_type in ("auction", "buy_now") and self.starting_price <= 0:
@@ -171,6 +246,7 @@ class ListingUpdateRequest(BaseModel):
     description: str | None = None
     image_url: str | None = Field(default=None, max_length=2048)
     image_urls: list[str] = Field(default_factory=list, max_length=8)
+    youtube_url: str | None = Field(default=None, max_length=500)
     starting_price: Decimal | None = Field(default=None, ge=0)
     min_increment: Decimal | None = Field(default=None, gt=0)
     weight: Decimal | None = Field(default=None, ge=0)
@@ -199,6 +275,21 @@ class ListingUpdateRequest(BaseModel):
             return value
         cleaned = [_clean_image_url(v) for v in value]
         return [v for v in cleaned if v][:8]
+
+    @field_validator("starting_price", "min_increment", mode="before")
+    @classmethod
+    def _validate_money(cls, value):
+        return _clean_money(value)
+
+    @field_validator("condition", mode="before")
+    @classmethod
+    def _validate_condition(cls, value):
+        return value or None
+
+    @field_validator("youtube_url", mode="before")
+    @classmethod
+    def _validate_youtube_url(cls, value):
+        return _clean_youtube_url(value)
 
 
 class ListingReorderRequest(BaseModel):
@@ -402,6 +493,10 @@ def _listing_fields(item: AuctionItem, currency: str | None = None) -> dict:
         "giveaway_duration_seconds": int(getattr(item, "giveaway_duration_seconds", 60) or 60),
         "giveaway_eligibility": getattr(item, "giveaway_eligibility", "everyone") or "everyone",
         "image_urls": _item_image_urls(item),
+        "youtube_url": getattr(item, "youtube_url", None),
+        "youtube_video_id": parse_youtube_video_id(
+            getattr(item, "youtube_url", None)
+        ),
         "sort_order": item.sort_order,
         "weight": str(item.weight),
         "weight_grams": item.weight_grams,
@@ -498,6 +593,7 @@ def _new_listing_item(
         description=data.description,
         image_url=(data.image_urls[0] if data.image_urls else data.image_url),
         image_urls=json.dumps(data.image_urls or ([data.image_url] if data.image_url else [])),
+        youtube_url=data.youtube_url,
         starting_price=data.starting_price,
         min_increment=data.min_increment,
         weight=(Decimal(weight_grams) / 1000).quantize(Decimal("0.001")),
@@ -1675,6 +1771,7 @@ async def update_show_listing(
             "condition",
             "category",
             "shipping_profile_name",
+            "youtube_url",
         ):
             setattr(item, name, value)
     if item.category:

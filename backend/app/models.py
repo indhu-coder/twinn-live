@@ -342,6 +342,8 @@ class AuctionItem(Base):
     description: Mapped[str | None] = mapped_column(Text)
     image_url: Mapped[str | None] = mapped_column(String(2048))
     image_urls: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Optional recorded product video (seller YouTube link, canonical watch URL).
+    youtube_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
     starting_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     min_increment: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("1.00")

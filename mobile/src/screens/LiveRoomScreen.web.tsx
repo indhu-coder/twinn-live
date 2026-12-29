@@ -635,6 +635,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                 : null
             }
             boosted={boosted}
+            youtubeUrl={pinnedShowItem?.youtube_url ?? nextQueuedItem?.youtube_url}
           />
 
             {auction.bidError ? (

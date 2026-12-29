@@ -25,6 +25,32 @@ export class ApiError extends Error {
   }
 }
 
+/** FastAPI 422 detail is an array of {loc, msg}; render it as a
+ * plain specific message, never "[object Object]". */
+export function plainApiError(detail: unknown): string {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((entry) => {
+        if (!entry || typeof entry !== "object") return "";
+        const { loc, msg } = entry as { loc?: unknown[]; msg?: string };
+        const field = Array.isArray(loc)
+          ? String(loc[loc.length - 1] ?? "").replace(/_/g, " ")
+          : "";
+        const message = (msg ?? "")
+          .replace(/^Value error,\s*/i, "")
+          .trim();
+        if (!message) return "";
+        return field && !message.toLowerCase().includes(field)
+          ? `${field}: ${message}`
+          : message;
+      })
+      .filter(Boolean);
+    if (parts.length) return parts.join(" · ");
+  }
+  return "Request failed — please check the fields and try again.";
+}
+
 export async function apiRequest<T>(
   path: string,
   token: string,
@@ -41,9 +67,9 @@ export async function apiRequest<T>(
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as
-      | { detail?: string }
+      | { detail?: unknown }
       | null;
-    throw new ApiError(body?.detail ?? "Request failed", response.status);
+    throw new ApiError(plainApiError(body?.detail), response.status);
   }
   return (await response.json()) as T;
 }

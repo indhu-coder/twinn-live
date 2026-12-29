@@ -40,6 +40,8 @@ export type ShowItem = {
   giveaway_duration_seconds?: number | null;
   giveaway_eligibility?: string | null;
   image_urls?: string[] | null;
+  youtube_url?: string | null;
+  youtube_video_id?: string | null;
   sort_order?: number | null;
   weight?: string | null;
   weight_grams?: number | null;
