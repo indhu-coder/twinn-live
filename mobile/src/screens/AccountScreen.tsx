@@ -35,6 +35,8 @@ export function AccountScreen() {
   const [toast, showToast] = useAccountToast();
   const [sheet, setSheet] = useState<{ title: string; body: string } | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [becomeConfirm, setBecomeConfirm] = useState(false);
+  const [becomingSeller, setBecomingSeller] = useState(false);
 
   // Refresh the profile so username/bio/cover/prefs are current even
   // when the session was created before those fields existed.
@@ -80,6 +82,29 @@ export function AccountScreen() {
   }
 
   const username = usernameOf(user);
+
+  const becomeSeller = async () => {
+    if (becomingSeller) return;
+    setBecomingSeller(true);
+    try {
+      const result = await apiRequest<{ user: AuthUser }>(
+        "/api/auth/become-seller",
+        accessToken,
+        { method: "POST" },
+      );
+      if (result.user) updateUser(result.user);
+      setBecomeConfirm(false);
+      showToast("You're a seller now — Sell tab and Seller Studio are ready.");
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Could not set up your seller account. Please try again.",
+      );
+    } finally {
+      setBecomingSeller(false);
+    }
+  };
 
   return (
     <AccountShell>
@@ -141,10 +166,7 @@ export function AccountScreen() {
               accessibilityLabel="Get Started selling"
               onPress={() => {
                 if (isSeller) router.push("/studio" as never);
-                else
-                  showToast(
-                    "Seller registration isn't open in this prototype yet — this is a buyer account.",
-                  );
+                else if (!isAdmin) setBecomeConfirm(true);
               }}
               style={({ pressed }) => [styles.getStartedPill, pressed && acctStyles.pressed]}
             >
@@ -152,6 +174,64 @@ export function AccountScreen() {
             </Pressable>
           </View>
         </View>
+
+        {/* Become a Seller: email/Google buyers upgrade in place,
+            same login, no new account. Sellers keep buying/bidding
+            in other sellers' shows. */}
+        {!isSeller && !isAdmin ? (
+          <View style={styles.becomeCard}>
+            <Text style={styles.becomeTitle}>Become a Seller</Text>
+            <Text style={styles.becomeSub}>
+              Sell live from Seller Studio with this same account — no new
+              login needed. You can still buy and bid in other sellers'
+              shows as before.
+            </Text>
+            {becomeConfirm ? (
+              <View style={styles.becomeButtons}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel becoming a seller"
+                  disabled={becomingSeller}
+                  onPress={() => setBecomeConfirm(false)}
+                  style={({ pressed }) => [
+                    styles.becomeCancelPill,
+                    pressed && acctStyles.pressed,
+                  ]}
+                >
+                  <Text style={styles.becomeCancelText}>Not now</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Confirm become a seller"
+                  accessibilityState={{ disabled: becomingSeller, busy: becomingSeller }}
+                  disabled={becomingSeller}
+                  onPress={() => void becomeSeller()}
+                  style={({ pressed }) => [
+                    styles.becomePill,
+                    pressed && acctStyles.pressed,
+                    becomingSeller && styles.becomeDisabled,
+                  ]}
+                >
+                  <Text style={styles.becomePillText}>
+                    {becomingSeller ? "Setting up…" : "Yes, become a Seller"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Become a Seller"
+                onPress={() => setBecomeConfirm(true)}
+                style={({ pressed }) => [
+                  styles.becomePill,
+                  pressed && acctStyles.pressed,
+                ]}
+              >
+                <Text style={styles.becomePillText}>Become a Seller</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
 
         {/* Referrals & rewards */}
         <SectionTitle>Account</SectionTitle>
@@ -332,7 +412,7 @@ export function AccountScreen() {
             onPress={() =>
               openSheet(
                 "FAQs",
-                "How do auctions work? Join a live show, tap Bid while the timer runs — highest bid wins.\n\nDo I pay real money? No. This prototype uses a demo payment method and never charges a card.\n\nHow do I sell? Seller accounts use Seller Studio from this screen; buyer accounts can't register as sellers yet.",
+                "How do auctions work? Join a live show, tap Bid while the timer runs — highest bid wins.\n\nDo I pay real money? No. This prototype uses a demo payment method and never charges a card.\n\nHow do I sell? Tap Become a Seller on this screen — same account, no new login — then use Seller Studio. You can still buy and bid in other sellers' shows.",
               )
             }
           />
@@ -373,7 +453,7 @@ export function AccountScreen() {
           <Text style={styles.whitePillText}>Sign out</Text>
         </Pressable>
         <Text style={{ color: acct.muted, fontSize: 11, textAlign: "center" }}>
-          ShopOn v1.0.17
+          ShopOn v1.0.18
         </Text>
       </ScrollView>
       <InfoSheet
@@ -449,6 +529,37 @@ const styles = themedStyles(() => StyleSheet.create({
     justifyContent: "center",
   },
   getStartedText: { color: acct.onYellow, fontSize: 12, fontWeight: "800" },
+  becomeCard: {
+    backgroundColor: acct.card,
+    borderWidth: 1,
+    borderColor: acct.border,
+    borderRadius: 16,
+    padding: 16,
+    gap: 8,
+  },
+  becomeTitle: { color: acct.text, fontSize: 14, fontWeight: "900" },
+  becomeSub: { color: acct.muted, fontSize: 11, lineHeight: 16 },
+  becomeButtons: { flexDirection: "row", gap: 10, marginTop: 4 },
+  becomePill: {
+    minHeight: 44,
+    borderRadius: 999,
+    backgroundColor: acct.yellow,
+    paddingHorizontal: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "flex-start",
+  },
+  becomePillText: { color: acct.onYellow, fontSize: 12, fontWeight: "800" },
+  becomeCancelPill: {
+    minHeight: 44,
+    borderRadius: 999,
+    backgroundColor: acct.greyPill,
+    paddingHorizontal: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  becomeCancelText: { color: acct.text, fontSize: 12, fontWeight: "700" },
+  becomeDisabled: { opacity: 0.6 },
   rewardRow: { flexDirection: "row", gap: 12 },
   rewardCard: {
     flex: 1,

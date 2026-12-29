@@ -333,7 +333,7 @@ export default function IndexScreen() {
           </Text>
           <Text style={styles.caption}>
             {authMode === "signup"
-              ? "Create a buyer account to join live rooms and bid, or a seller account to run shows from Seller Studio. Both start on the home feed."
+              ? "Choose buy or sell first, then continue with Google or email. Sellers can still buy and bid in other shows."
               : authMode === "demo"
                 ? "Demo accounts only, kept separate from real login. Pick a side to explore ShopOn instantly."
                 : "Sellers run shows from Seller Studio; buyers join live rooms and bid. Both start on the home feed."}
@@ -394,6 +394,71 @@ export default function IndexScreen() {
             </>
           ) : (
             <>
+          {authMode === "signup" ? (
+            <View style={styles.field}>
+              <Text style={styles.label}>I want to</Text>
+              <View
+                style={styles.roleRow}
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Account type"
+              >
+                {(
+                  [
+                    {
+                      role: "buyer",
+                      title: "I want to buy",
+                      sub: "Join shows and bid",
+                    },
+                    {
+                      role: "seller",
+                      title: "I want to sell",
+                      sub: "Run shows from Seller Studio",
+                    },
+                  ] as { role: AccountRole; title: string; sub: string }[]
+                ).map((option) => (
+                  <Pressable
+                    key={option.role}
+                    accessibilityRole="radio"
+                    accessibilityLabel={option.title}
+                    accessibilityState={{
+                      selected: accountRole === option.role,
+                      disabled: busy,
+                    }}
+                    disabled={busy}
+                    onPress={() => setAccountRole(option.role)}
+                    style={({ pressed }) => [
+                      styles.roleButton,
+                      accountRole === option.role && styles.roleButtonSelected,
+                      pressed && styles.pressed,
+                      busy && styles.disabled,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.roleTitle,
+                        accountRole === option.role && styles.roleTitleSelected,
+                      ]}
+                    >
+                      {option.title}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.roleSub,
+                        accountRole === option.role && styles.roleSubSelected,
+                      ]}
+                    >
+                      {option.sub}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.note}>
+                Pick before Google or email sign-up. Chose buy by mistake?
+                You can become a seller later from Account — same login.
+              </Text>
+            </View>
+          ) : null}
+
           <View style={styles.socialButtons}>
             {SOCIAL_PROVIDERS.map((provider) => (
               <Pressable
@@ -517,67 +582,6 @@ export default function IndexScreen() {
               </Pressable>
               {forgotNote ? <Text style={styles.forgotNote}>{forgotNote}</Text> : null}
             </>
-          ) : null}
-
-          {authMode === "signup" ? (
-            <View style={styles.field}>
-              <Text style={styles.label}>I want to</Text>
-              <View
-                style={styles.roleRow}
-                accessibilityRole="radiogroup"
-                accessibilityLabel="Account type"
-              >
-                {(
-                  [
-                    {
-                      role: "buyer",
-                      title: "Buyer",
-                      sub: "Join shows and bid",
-                    },
-                    {
-                      role: "seller",
-                      title: "Seller",
-                      sub: "Run shows and sell",
-                    },
-                  ] as { role: AccountRole; title: string; sub: string }[]
-                ).map((option) => (
-                  <Pressable
-                    key={option.role}
-                    accessibilityRole="radio"
-                    accessibilityLabel={`Sign up as ${option.title}`}
-                    accessibilityState={{
-                      selected: accountRole === option.role,
-                      disabled: busy,
-                    }}
-                    disabled={busy}
-                    onPress={() => setAccountRole(option.role)}
-                    style={({ pressed }) => [
-                      styles.roleButton,
-                      accountRole === option.role && styles.roleButtonSelected,
-                      pressed && styles.pressed,
-                      busy && styles.disabled,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.roleTitle,
-                        accountRole === option.role && styles.roleTitleSelected,
-                      ]}
-                    >
-                      {option.title}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.roleSub,
-                        accountRole === option.role && styles.roleSubSelected,
-                      ]}
-                    >
-                      {option.sub}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
           ) : null}
 
           <Pressable

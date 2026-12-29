@@ -817,6 +817,58 @@ async def get_me(payload: dict = Depends(get_authenticated_user)) -> dict[str, o
     return await _profile_payload(await _current_user(payload))
 
 
+@router.post("/become-seller")
+async def become_seller(
+    payload: dict = Depends(get_authenticated_user),
+) -> dict[str, object]:
+    """Upgrade a buyer account to seller (idempotent).
+
+    Role is derived from having a SellerProfile, so becoming a seller
+    is creating that profile; email/password/role history are
+    untouched and the same login keeps working. Sellers keep buyer
+    abilities (bidding/buying in other sellers' shows — only bidding
+    on their own item is blocked). Admin accounts are unchanged.
+    """
+    current = await _current_user(payload)
+    if current.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin accounts cannot become sellers.",
+        )
+    for attempt in range(5):
+        async with AsyncSessionLocal() as session:
+            existing = await session.scalar(
+                select(SellerProfile.user_id).where(
+                    SellerProfile.user_id == current.id
+                )
+            )
+            if existing is not None:
+                break
+            session.add(
+                SellerProfile(
+                    user_id=current.id,
+                    store_name=await _unique_store_name(
+                        session, current.display_name, attempt
+                    ),
+                    kyc_status=KycStatus.PENDING,
+                )
+            )
+            try:
+                await session.commit()
+                break
+            except IntegrityError:
+                # Store-name race (retry with next suffix) or a
+                # concurrent become-seller created the profile first
+                # (next loop sees it and returns seller).
+                await session.rollback()
+                if attempt == 4:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Could not set up your seller account. Please try again.",
+                    ) from None
+    return await _profile_payload(current)
+
+
 @router.patch("/me")
 async def update_me(
     body: UpdateProfileRequest,
