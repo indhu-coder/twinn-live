@@ -151,14 +151,17 @@ async def call_gemini_vision(
         return {
             "available": False,
             "reason": "not_configured",
-            "message": "AI photo suggestion is not set up yet. "
+            "message": "AI identification is not set up yet. "
             "Type the title and description, or pick a category below.",
         }
-    model = os.getenv("GEMINI_MODEL", "").strip() or "gemini-2.5-flash-lite"
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent"
-    )
+    configured = os.getenv("GEMINI_MODEL", "").strip()
+    # Model fallback ONLY when a model is not found (404): a renamed
+    # or retired model must not kill identification. Quota (429) and
+    # provider errors never retry another model.
+    models = list(dict.fromkeys(
+        [configured or "gemini-2.5-flash-lite",
+         "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+    ))
     payload = {
         "contents": [{
             "parts": [
@@ -171,23 +174,37 @@ async def call_gemini_vision(
         }],
         "generationConfig": {
             "temperature": 0.2,
-            "maxOutputTokens": 512,
+            # 2.5 models think by default and thinking tokens count
+            # against maxOutputTokens; without this the JSON answer
+            # can be truncated/empty and parsing fails as low signal.
+            "thinkingConfig": {"thinkingBudget": 0},
+            "maxOutputTokens": 1024,
             "responseMimeType": "application/json",
         },
     }
+    response = None
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                url, json=payload, headers={"x-goog-api-key": api_key},
-            )
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            for model in models:
+                url = (
+                    "https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{model}:generateContent"
+                )
+                response = await client.post(
+                    url, json=payload, headers={"x-goog-api-key": api_key},
+                )
+                if response.status_code != 404:
+                    break
     except httpx.HTTPError:
+        return _provider_error()
+    if response is None:
         return _provider_error()
     if response.status_code == 429:
         return {
             "available": False,
             "reason": "rate_limited",
-            "message": "AI suggestion hit its free limit for now. "
-            "Type the details, or try again in a little while.",
+            "message": "AI identification hit its free limit for now. "
+            "Type the details, or tap Retry in a little while.",
         }
     if response.status_code != 200:
         return _provider_error()
@@ -202,8 +219,8 @@ async def call_gemini_vision(
         return {
             "available": False,
             "reason": "low_signal",
-            "message": "AI could not clearly identify the product. "
-            "Fill the frame with the product and try again, "
+            "message": "AI couldn't identify the product in this photo. "
+            "Fill the frame with the product and tap Retry, "
             "or type the title and description.",
         }
     return suggestion
@@ -213,6 +230,6 @@ def _provider_error() -> dict:
     return {
         "available": False,
         "reason": "provider_error",
-        "message": "AI suggestion is unavailable right now. "
-        "Type the title and description, or pick a category below.",
+        "message": "AI identification is unavailable right now. Tap Retry, or "
+        "type the title and description, or pick a category below.",
     }

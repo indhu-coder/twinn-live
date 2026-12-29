@@ -84,6 +84,13 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class GoogleLoginRequest(BaseModel):
+    id_token: str
+    # Role applies only when Google creates a brand-new account
+    # (chosen on the Sign up tab); existing accounts keep their role.
+    role: Literal["buyer", "seller"] = "buyer"
+
+
 class RegisterRequest(BaseModel):
     email: str
     password: str
@@ -530,6 +537,201 @@ async def register(body: RegisterRequest, request: Request) -> dict[str, object]
 
     return _auth_response(
         user_id, body.email, body.display_name, body.role, access_token
+    )
+
+
+# --- Google sign-in -------------------------------------------------
+# The app sends a Google ID token; the backend verifies signature
+# (Google JWKS), audience (GOOGLE_CLIENT_ID), issuer and expiry, then
+# find-or-creates the ShopOn user and issues the normal ShopOn JWT.
+# No Google secret is needed for ID-token verification, and none is
+# ever accepted from the client.
+
+_GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+_google_jwks_client = None
+
+
+def _google_client_ids() -> list[str]:
+    raw = os.getenv("GOOGLE_CLIENT_ID", "")
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _verify_google_id_token(id_token: str) -> dict:
+    """Verify a Google ID token, returning its claims.
+
+    Raises HTTPException: 503 when Google login is not configured on
+    the backend, 401 for any invalid/expired/wrong-audience token.
+    Split out so tests can mock Google without network calls.
+    """
+    global _google_jwks_client
+    client_ids = _google_client_ids()
+    if not client_ids:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google login setup pending. Use email login or the Demo tab for now.",
+        )
+    if not id_token or len(id_token) > 8192:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google sign-in failed. Please try again.",
+        )
+    try:
+        if _google_jwks_client is None:
+            _google_jwks_client = jwt.PyJWKClient(_GOOGLE_JWKS_URL)
+        signing_key = _google_jwks_client.get_signing_key_from_jwt(id_token)
+        claims = jwt.decode(
+            id_token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=client_ids,
+            issuer=["accounts.google.com", "https://accounts.google.com"],
+            options={"require": ["sub", "aud", "iss", "exp"]},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - any verify failure is a 401
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google sign-in failed. Please try again.",
+        ) from exc
+    return claims
+
+
+@router.post("/google")
+async def google_login(body: GoogleLoginRequest, request: Request) -> dict[str, object]:
+    claims = _verify_google_id_token(body.id_token.strip())
+    email = str(claims.get("email") or "").strip().lower()
+    email_verified = claims.get("email_verified")
+    if not email or not _EMAIL_PATTERN.match(email):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google account has no usable email address.",
+        )
+    if email_verified is not True and str(email_verified).lower() != "true":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google email is not verified. Verify it with Google, then try again.",
+        )
+    display_name = str(claims.get("name") or "").strip()[:120] or email.split("@", 1)[0]
+    picture = str(claims.get("picture") or "").strip()
+    avatar_url = picture if picture.startswith("https://") and len(picture) <= 2048 else None
+    demo_mode = _payments_demo_mode()
+
+    async with AsyncSessionLocal() as session:
+        user = await session.scalar(select(User).where(User.email == email))
+        if user is not None:
+            # Existing account (email/password or earlier Google):
+            # link by verified email, keep role/password untouched.
+            if not user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="This account is not active.",
+                )
+            if avatar_url and not user.avatar_url:
+                user.avatar_url = avatar_url
+                await session.commit()
+                await session.refresh(user)
+            seller_profile = await session.scalar(
+                select(SellerProfile.user_id).where(SellerProfile.user_id == user.id)
+            )
+            from app.payment_verified import ensure_payment_verified
+            await ensure_payment_verified(
+                user.id, getattr(request.app.state, "redis", None)
+            )
+            return _auth_response(
+                user.id,
+                user.email,
+                user.display_name,
+                _role_for(user, seller_profile is not None),
+                avatar_url=user.avatar_url,
+                is_admin=bool(user.is_admin),
+                phone=user.phone,
+                notify_email_live=bool(user.notify_email_live),
+                notify_sms_live=bool(user.notify_sms_live),
+                username=user.username,
+                bio=user.bio,
+                cover_url=user.cover_url,
+                notification_prefs=parse_notification_prefs(user.notification_prefs),
+            )
+
+        # New Google account: no password (password_hash stays null,
+        # so email/password login cannot be used until one is set).
+        user_id = uuid.uuid4()
+        access_token = create_access_token(str(user_id))
+        for attempt in range(5):
+            user = User(
+                id=user_id,
+                email=email,
+                display_name=display_name,
+                password_hash=None,
+                avatar_url=avatar_url,
+                is_active=True,
+            )
+            session.add(user)
+            if body.role == "seller":
+                session.add(
+                    SellerProfile(
+                        user_id=user_id,
+                        store_name=await _unique_store_name(session, display_name, attempt),
+                        kyc_status=KycStatus.PENDING,
+                    )
+                )
+            elif demo_mode:
+                session.add(
+                    PaymentMethod(
+                        user_id=user_id,
+                        provider="razorpay",
+                        provider_customer_id=f"cus_demo_{user_id.hex}",
+                        provider_payment_method_id=f"pay_demo_{user_id.hex}",
+                        currency="INR",
+                        verified=True,
+                        is_default=True,
+                        verified_at=datetime.now(timezone.utc),
+                    )
+                )
+            try:
+                await session.commit()
+                break
+            except IntegrityError:
+                await session.rollback()
+                duplicate = await session.scalar(
+                    select(User).where(User.email == email)
+                )
+                if duplicate is not None:
+                    # Lost a create race: sign in as the winner.
+                    seller_profile = await session.scalar(
+                        select(SellerProfile.user_id).where(
+                            SellerProfile.user_id == duplicate.id
+                        )
+                    )
+                    return _auth_response(
+                        duplicate.id,
+                        duplicate.email,
+                        duplicate.display_name,
+                        _role_for(duplicate, seller_profile is not None),
+                        avatar_url=duplicate.avatar_url,
+                        is_admin=bool(duplicate.is_admin),
+                    )
+                if attempt == 4:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Could not create the account. Please try again.",
+                    ) from None
+
+    if body.role == "buyer" and demo_mode:
+        redis = getattr(request.app.state, "redis", None)
+        try:
+            if redis is None:
+                raise RuntimeError("Redis client is not configured")
+            await redis.set(f"buyer:payment-verified:{user_id}", "1")
+        except Exception as exc:  # noqa: BLE001 - best-effort, mirrors register
+            logger.warning(
+                "Google demo buyer %s created but Redis payment flag failed (%s)",
+                user_id,
+                exc,
+            )
+    return _auth_response(
+        user_id, email, display_name, body.role, access_token, avatar_url=avatar_url
     )
 
 

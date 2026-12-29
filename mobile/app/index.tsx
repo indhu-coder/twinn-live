@@ -1,6 +1,9 @@
 import { Link, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { makeRedirectUri } from "expo-auth-session";
+import * as Google from "expo-auth-session/providers/google";
+import * as WebBrowser from "expo-web-browser";
 import {
   Pressable,
   ScrollView,
@@ -16,7 +19,7 @@ import { card, colors, input, radii, spacing, typography, themedStyles } from ".
 import { ShopOnLogo, ShopOnWordmark } from "../src/components/ShopOnLogo";
 import { ButtonLoader } from "../src/components/ShopOnLoader";
 
-type AuthMode = "signup" | "login";
+type AuthMode = "login" | "signup" | "demo";
 type AccountRole = "buyer" | "seller";
 type SocialProvider = "Google" | "Facebook" | "Apple";
 
@@ -29,21 +32,23 @@ const SOCIAL_PROVIDERS: { name: SocialProvider; mark: string; markColor: string 
 ];
 
 /**
- * Join / log in (reference-video layout). The Sign up tab creates a
- * real account via POST /api/auth/register (display name + buyer/
- * seller role); the Log in tab and demo quick-fill work as before.
- * There is no real social-auth backend yet, so — prototype only —
- * the Google/Facebook/Apple buttons open an inline chooser that signs
- * in with a demo account through the email/password endpoint. After
- * sign-up or login both roles land on the home live feed; sellers tap
- * the Sell tab for Seller Studio, buyers tap a show card to join.
+ * Log in / Sign up / Demo are separate tabs. Log in and Sign up show
+ * social login first (Google is real once a Google client ID is
+ * configured; Facebook/Apple honestly say setup pending), then email.
+ * Demo accounts live only on the Demo tab and never mix into social
+ * or email login.
  */
+WebBrowser.maybeCompleteAuthSession();
+
+const GOOGLE_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID ?? "";
+const GOOGLE_ANDROID_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ?? "";
+const GOOGLE_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? "";
 export default function IndexScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { setSession } = useAuth();
   const [authMode, setAuthMode] = useState<AuthMode>("login");
-  const [socialProvider, setSocialProvider] = useState<SocialProvider | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [accountRole, setAccountRole] = useState<AccountRole>("buyer");
   const [email, setEmail] = useState("");
@@ -52,20 +57,13 @@ export default function IndexScreen() {
   const [forgotNote, setForgotNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [busyKind, setBusyKind] = useState<"login" | "register" | null>(null);
+  const [busyKind, setBusyKind] = useState<"login" | "register" | "google" | "demo" | null>(null);
   const [busyLabel, setBusyLabel] = useState("");
-
-  const fillDemoCredentials = (demoEmail: string) => {
-    const demoPassword = "Pass1234!";
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    return { email: demoEmail, password: demoPassword };
-  };
 
   // Login and register return the same {access_token, user} shape and
   // both land on /home, so they share this request/session handling.
   const authenticate = async (
-    kind: "login" | "register",
+    kind: "login" | "register" | "google" | "demo",
     payload: Record<string, string>,
     fallbackEmail: string,
   ) => {
@@ -74,7 +72,8 @@ export default function IndexScreen() {
     setError("");
     try {
       const baseUrl = getApiBaseUrl();
-      const response = await fetch(`${baseUrl}/api/auth/${kind}`, {
+      const endpoint = kind === "register" ? "register" : kind === "google" ? "google" : "login";
+      const response = await fetch(`${baseUrl}/api/auth/${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -108,7 +107,9 @@ export default function IndexScreen() {
           message ||
             (kind === "register"
               ? "Sign up failed. Check your details and try again."
-              : "Login failed. Check your email and password."),
+              : kind === "google"
+                ? "Google sign-in failed. Please try again."
+                : "Login failed. Check your email and password."),
         );
       }
       if (
@@ -124,9 +125,7 @@ export default function IndexScreen() {
         (result.user.role !== "seller" && result.user.role !== "buyer" && result.user.role !== "admin")
       ) {
         throw new Error(
-          kind === "register"
-            ? "Sign up response did not include a valid token and profile."
-            : "Login response did not include a valid token and profile.",
+          "Sign-in response did not include a valid token and profile.",
         );
       }
       const profile = result.user as {
@@ -149,7 +148,7 @@ export default function IndexScreen() {
       });
       router.replace("/home" as never);
     } catch (err) {
-      console.error(kind === "register" ? "Sign up failed:" : "Login failed:", err);
+      console.error("Sign-in failed:", err);
       setError(
         err instanceof Error &&
           /failed to fetch|network|load failed/i.test(err.message)
@@ -168,11 +167,14 @@ export default function IndexScreen() {
     }
   };
 
-  const login = async (credentials?: { email: string; password: string }) => {
+  const login = async (
+    credentials?: { email: string; password: string },
+    kind: "login" | "demo" = "login",
+  ) => {
     const loginEmail = (credentials?.email ?? email).trim();
     const loginPassword = credentials?.password ?? password;
     await authenticate(
-      "login",
+      kind,
       { email: loginEmail, password: loginPassword },
       loginEmail,
     );
@@ -213,13 +215,64 @@ export default function IndexScreen() {
     }
   };
 
-  // Prototype social login: no provider backend yet, so the chooser
-  // signs in with a demo account via the existing login endpoint.
-  const prototypeSocialLogin = async (demoEmail: string, roleLabel: string) => {
-    if (busy || !socialProvider) return;
-    setBusyLabel(`Signing in with ${socialProvider} as ${roleLabel}...`);
-    const credentials = fillDemoCredentials(demoEmail);
-    await login(credentials);
+  const googleRoleRef = useRef<AccountRole>("buyer");
+  const [, googleResponse, promptGoogle] = Google.useIdTokenAuthRequest({
+    clientId: GOOGLE_CLIENT_ID || "google-login-not-configured",
+    webClientId: GOOGLE_CLIENT_ID || undefined,
+    androidClientId: GOOGLE_ANDROID_CLIENT_ID || undefined,
+    iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,
+    redirectUri: makeRedirectUri({ scheme: "twinn-live" }),
+    scopes: ["openid", "profile", "email"],
+    selectAccount: true,
+  });
+
+  useEffect(() => {
+    if (googleResponse?.type === "success") {
+      const idToken = googleResponse.params.id_token;
+      if (idToken) {
+        setBusyLabel("Signing in with Google...");
+        void authenticate(
+          "google",
+          { id_token: idToken, role: googleRoleRef.current },
+          "",
+        );
+      } else {
+        setError("Google sign-in did not return a token. Please try again.");
+      }
+    } else if (googleResponse?.type === "error") {
+      setError("Google sign-in failed. Please try again.");
+    }
+    // authenticate is stable enough for this one-shot response.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [googleResponse]);
+
+  const socialLogin = async (provider: SocialProvider) => {
+    if (busy) return;
+    setError("");
+    if (provider !== "Google") {
+      setError(
+        `${provider} login setup pending. Use Google, email, or the Demo tab for now.`,
+      );
+      return;
+    }
+    if (!GOOGLE_CLIENT_ID && !GOOGLE_ANDROID_CLIENT_ID && !GOOGLE_IOS_CLIENT_ID) {
+      setError(
+        "Google login setup pending. Use email login or the Demo tab for now.",
+      );
+      return;
+    }
+    googleRoleRef.current = authMode === "signup" ? accountRole : "buyer";
+    try {
+      await promptGoogle();
+    } catch {
+      setError("Google sign-in could not start. Please try again.");
+    }
+  };
+
+  const demoLogin = async (demoEmail: string, roleLabel: string) => {
+    if (busy) return;
+    setBusyLabel(`Signing in as ${roleLabel}...`);
+    await login({ email: demoEmail, password: "Pass1234!" }, "demo");
   };
 
   return (
@@ -236,9 +289,6 @@ export default function IndexScreen() {
               <ShopOnWordmark size={26} />
               <Text style={styles.brandName}>Every Win Matters</Text>
             </View>
-            <View style={styles.livePill}>
-              <Text style={styles.livePillText}>DEMO</Text>
-            </View>
           </View>
           <Text style={styles.heading}>Watch on ShopOn. Bid live, win live.</Text>
           <Text style={styles.subheading}>
@@ -249,11 +299,11 @@ export default function IndexScreen() {
 
         <View style={styles.login}>
           <View style={styles.authTabs} accessibilityRole="tablist">
-            {(["signup", "login"] as AuthMode[]).map((mode) => (
+            {(["login", "signup", "demo"] as AuthMode[]).map((mode) => (
               <Pressable
                 key={mode}
                 accessibilityRole="tab"
-                accessibilityLabel={mode === "signup" ? "Sign up" : "Log in"}
+                accessibilityLabel={mode === "signup" ? "Sign up" : mode === "demo" ? "Demo" : "Log in"}
                 accessibilityState={{ selected: authMode === mode, disabled: busy }}
                 disabled={busy}
                 onPress={() => {
@@ -272,40 +322,89 @@ export default function IndexScreen() {
                     authMode === mode && styles.authTabTextSelected,
                   ]}
                 >
-                  {mode === "signup" ? "Sign up" : "Log in"}
+                  {mode === "signup" ? "Sign up" : mode === "demo" ? "Demo" : "Log in"}
                 </Text>
               </Pressable>
             ))}
           </View>
 
           <Text style={styles.sectionTitle}>
-            {authMode === "signup" ? "Join ShopOn" : "Log in"}
+            {authMode === "signup" ? "Join ShopOn" : authMode === "demo" ? "Try the demo" : "Log in"}
           </Text>
           <Text style={styles.caption}>
             {authMode === "signup"
               ? "Create a buyer account to join live rooms and bid, or a seller account to run shows from Seller Studio. Both start on the home feed."
-              : "Sellers run shows from Seller Studio; buyers join live rooms and bid. Both start on the home feed."}
+              : authMode === "demo"
+                ? "Demo accounts only, kept separate from real login. Pick a side to explore ShopOn instantly."
+                : "Sellers run shows from Seller Studio; buyers join live rooms and bid. Both start on the home feed."}
           </Text>
 
+          {authMode === "demo" ? (
+            <>
+              {error ? (
+                <View style={styles.errorBox}>
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {error}
+                  </Text>
+                </View>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Continue as Demo Buyer"
+                accessibilityState={{ disabled: busy, busy }}
+                disabled={busy}
+                onPress={() => void demoLogin("buyer@twinn.live", "Demo Buyer")}
+                style={({ pressed }) => [
+                  styles.socialChoice,
+                  pressed && styles.pressed,
+                  busy && styles.disabled,
+                ]}
+              >
+                <Text style={styles.socialChoiceTitle}>Demo Buyer</Text>
+                <Text style={styles.socialChoiceSub}>
+                  Join live rooms and bid · buyer@twinn.live
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Continue as Demo Seller"
+                accessibilityState={{ disabled: busy, busy }}
+                disabled={busy}
+                onPress={() => void demoLogin("seller@twinn.live", "Demo Seller")}
+                style={({ pressed }) => [
+                  styles.socialChoice,
+                  pressed && styles.pressed,
+                  busy && styles.disabled,
+                ]}
+              >
+                <Text style={styles.socialChoiceTitle}>Demo Seller</Text>
+                <Text style={styles.socialChoiceSub}>
+                  Run shows from Seller Studio · seller@twinn.live
+                </Text>
+              </Pressable>
+              {busy && busyLabel ? (
+                <View style={styles.busyRow}>
+                  <ButtonLoader color={colors.shopPink} />
+                  <Text style={styles.note}>{busyLabel}</Text>
+                </View>
+              ) : null}
+              <Text style={styles.note}>
+                Demo data only — for your own account use Log in or Sign up.
+              </Text>
+            </>
+          ) : (
+            <>
           <View style={styles.socialButtons}>
             {SOCIAL_PROVIDERS.map((provider) => (
               <Pressable
                 key={provider.name}
                 accessibilityRole="button"
                 accessibilityLabel={`Continue with ${provider.name}`}
-                accessibilityState={{
-                  disabled: busy,
-                  selected: socialProvider === provider.name,
-                }}
+                accessibilityState={{ disabled: busy, busy }}
                 disabled={busy}
-                onPress={() =>
-                  setSocialProvider((current) =>
-                    current === provider.name ? null : provider.name,
-                  )
-                }
+                onPress={() => void socialLogin(provider.name)}
                 style={({ pressed }) => [
                   styles.socialButton,
-                  socialProvider === provider.name && styles.socialButtonSelected,
                   pressed && styles.pressed,
                   busy && styles.disabled,
                 ]}
@@ -319,55 +418,10 @@ export default function IndexScreen() {
               </Pressable>
             ))}
           </View>
-          <Text style={styles.note}>
-            Prototype social login — signs in with a demo account.
-          </Text>
-
-          {socialProvider ? (
-            <View style={styles.socialChooser}>
-              <Text style={styles.socialChooserTitle}>
-                Prototype sign-in with {socialProvider} as:
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Sign in with ${socialProvider} as Demo Buyer`}
-                accessibilityState={{ disabled: busy, busy }}
-                disabled={busy}
-                onPress={() =>
-                  void prototypeSocialLogin("buyer@twinn.live", "Demo Buyer")
-                }
-                style={({ pressed }) => [
-                  styles.socialChoice,
-                  pressed && styles.pressed,
-                  busy && styles.disabled,
-                ]}
-              >
-                <Text style={styles.socialChoiceTitle}>Demo Buyer</Text>
-                <Text style={styles.socialChoiceSub}>buyer@twinn.live</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Sign in with ${socialProvider} as Demo Seller`}
-                accessibilityState={{ disabled: busy, busy }}
-                disabled={busy}
-                onPress={() =>
-                  void prototypeSocialLogin("seller@twinn.live", "Demo Seller")
-                }
-                style={({ pressed }) => [
-                  styles.socialChoice,
-                  pressed && styles.pressed,
-                  busy && styles.disabled,
-                ]}
-              >
-                <Text style={styles.socialChoiceTitle}>Demo Seller</Text>
-                <Text style={styles.socialChoiceSub}>seller@twinn.live</Text>
-              </Pressable>
-              {busy && busyLabel ? (
-                <View style={styles.busyRow}>
-                  <ButtonLoader color={colors.shopPink} />
-                  <Text style={styles.note}>{busyLabel}</Text>
-                </View>
-              ) : null}
+          {busy && busyKind === "google" && busyLabel ? (
+            <View style={styles.busyRow}>
+              <ButtonLoader color={colors.shopPink} />
+              <Text style={styles.note}>{busyLabel}</Text>
             </View>
           ) : null}
 
@@ -454,7 +508,7 @@ export default function IndexScreen() {
                 accessibilityLabel="Forgot password"
                 onPress={() =>
                   setForgotNote(
-                    "Password reset is not switched on in this prototype yet. Use a demo account below, or sign up with a new email.",
+                    "Password reset is not switched on yet. Use Google, the Demo tab, or sign up with a new email.",
                   )
                 }
                 style={({ pressed }) => [styles.forgotButton, pressed && styles.pressed]}
@@ -524,46 +578,7 @@ export default function IndexScreen() {
                 ))}
               </View>
             </View>
-          ) : (
-            <>
-              <Text style={styles.demoLabel}>Try the demo</Text>
-              <View style={styles.quickFillRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Quick fill demo seller credentials"
-                  accessibilityState={{ selected: email === "seller@twinn.live", disabled: busy }}
-                  disabled={busy}
-                  style={({ pressed }) => [
-                    styles.quickFillButton,
-                    email === "seller@twinn.live" && styles.quickFillSelected,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => fillDemoCredentials("seller@twinn.live")}
-                >
-                  <Text style={styles.quickFillTitle}>Demo Seller</Text>
-                  <Text style={styles.quickFillSub}>seller@twinn.live</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Quick fill demo buyer credentials"
-                  accessibilityState={{ selected: email === "buyer@twinn.live", disabled: busy }}
-                  disabled={busy}
-                  style={({ pressed }) => [
-                    styles.quickFillButton,
-                    email === "buyer@twinn.live" && styles.quickFillSelected,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={() => fillDemoCredentials("buyer@twinn.live")}
-                >
-                  <Text style={styles.quickFillTitle}>Demo Buyer</Text>
-                  <Text style={styles.quickFillSub}>buyer@twinn.live</Text>
-                </Pressable>
-              </View>
-              <Text style={styles.note}>
-                Demo choices only fill the fields above — then tap Log in.
-              </Text>
-            </>
-          )}
+          ) : null}
 
           <Pressable
             accessibilityRole="button"
@@ -596,6 +611,8 @@ export default function IndexScreen() {
                   : "Log in"}
             </Text>
           </Pressable>
+            </>
+          )}
         </View>
 
         <Link href="/live/demo-show" asChild>

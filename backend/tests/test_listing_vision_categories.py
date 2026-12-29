@@ -221,3 +221,103 @@ async def test_listing_save_registers_custom_category(session_factory):
         )
     # Books is a sample suggestion; Toys persisted as seller custom.
     assert listed["custom_categories"] == ["Toys"]
+
+
+def _gemini_client(monkeypatch, responses, seen_urls):
+    class FakeResponse:
+        def __init__(self, status_code, payload=None):
+            self.status_code = status_code
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            seen_urls.append(url)
+            status_code, payload = responses[min(len(seen_urls) - 1, len(responses) - 1)]
+            return FakeResponse(status_code, payload)
+
+    monkeypatch.setattr(listing_suggest.httpx, "AsyncClient", FakeClient)
+
+
+def _gemini_payload(suggestion):
+    import json as _json
+
+    return {"candidates": [{"content": {"parts": [{"text": _json.dumps(suggestion)}]}}]}
+
+
+@pytest.mark.asyncio
+async def test_model_fallback_on_404_identifies_shoe(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-retired-model")
+    seen = []
+    _gemini_client(
+        monkeypatch,
+        [
+            (404, {}),
+            (200, _gemini_payload({
+                "title": "White and Red Cricket Shoes",
+                "description": "White cricket shoes with red accents and spiked sole.",
+                "category": "Sneakers",
+                "confidence": "high",
+                "basis": "cricket shoe with spikes visible",
+            })),
+        ],
+        seen,
+    )
+    result = await listing_suggest.call_gemini_vision(PNG, "image/png", [])
+    assert result["available"] is True
+    assert result["category"] == "Sneakers"
+    assert "Cricket Shoes" in result["title"]
+    assert len(seen) == 2
+    assert "gemini-retired-model" in seen[0]
+    assert "gemini-2.5-flash-lite" in seen[1]
+
+
+@pytest.mark.asyncio
+async def test_quota_429_no_model_fallback_honest_message(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    seen = []
+    _gemini_client(monkeypatch, [(429, {})], seen)
+    result = await listing_suggest.call_gemini_vision(PNG, "image/png", [])
+    assert result["available"] is False
+    assert result["reason"] == "rate_limited"
+    assert "free limit" in result["message"]
+    assert len(seen) == 1  # quota never retries another model
+
+
+@pytest.mark.asyncio
+async def test_ai_success_book_title_description_category(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    seen = []
+    _gemini_client(
+        monkeypatch,
+        [(200, _gemini_payload({
+            "title": "Atomic Habits by James Clear",
+            "description": "Paperback book with a white and gold cover.",
+            "category": "Books",
+            "confidence": "high",
+            "basis": "cover title and author legible",
+        }))],
+        seen,
+    )
+    # Large upload bytes pass through to the provider unchanged.
+    result = await listing_suggest.call_gemini_vision(
+        PNG + b"\x00" * (2 * 1024 * 1024), "image/png", []
+    )
+    assert result["available"] is True
+    assert result["title"] == "Atomic Habits by James Clear"
+    assert result["description"]
+    assert result["category"] == "Books"

@@ -14,6 +14,9 @@ type Props = {
   /** Fired after capture/upload with filename/colour hints for
    * title/description auto-fill. Optional; strip works without it. */
   onPhotosAdded?: (meta: PhotoMeta[], urls: string[], nextUrls: string[], coverUrl: string) => void;
+  /** Fired when the seller taps a photo to make it the cover, so AI
+   * identification runs on the new cover too. */
+  onCoverChange?: (coverUrl: string) => void;
 };
 const MAX_PHOTOS = 8;
 
@@ -24,7 +27,7 @@ const MAX_PHOTOS = 8;
  * in order; tap a photo to set it as cover. Replace/remove act on
  * the selected cover photo from discreet text actions below.
  */
-export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, onChange, onPhotosAdded }: Props) {
+export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, onChange, onPhotosAdded, onCoverChange }: Props) {
   const cover = coverUrl && imageUrls.includes(coverUrl) ? coverUrl : imageUrls[0] ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -85,12 +88,44 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
   };
   const readFile = (file: any) =>
     new Promise<{ contentType: string; dataBase64: string; meta: PhotoMeta }>((resolve, reject) => {
-      if (file.size > 5 * 1024 * 1024) return reject(new Error("Photo must be 5 MB or smaller"));
+      if (file.size > 20 * 1024 * 1024)
+        return reject(new Error("Photo must be 20 MB or smaller"));
       const reader = new FileReader();
       reader.onload = async () => {
-        const dataBase64 = String(reader.result || "");
+        const original = String(reader.result || "");
+        // Resize/compress before upload: phone photos are often
+        // 4-12 MB, which the 5 MB upload limit and AI identification
+        // both reject or crawl on. Max 1280px JPEG is plenty for a
+        // listing cover and for the AI to read cover text.
+        let dataBase64 = original;
+        let contentType = file.type || "image/jpeg";
+        try {
+          const img = new Image();
+          await new Promise<void>((res, rej) => {
+            img.onload = () => res();
+            img.onerror = () => rej(new Error("decode"));
+            img.src = original;
+          });
+          const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+          if (scale < 1 || file.size > 1024 * 1024) {
+            const c = document.createElement("canvas");
+            c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+            c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+            const ctx = c.getContext("2d");
+            if (ctx) {
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, c.width, c.height);
+              ctx.drawImage(img, 0, 0, c.width, c.height);
+              dataBase64 = c.toDataURL("image/jpeg", 0.85);
+              contentType = "image/jpeg";
+            }
+          }
+        } catch {
+          if (file.size > 5 * 1024 * 1024)
+            return reject(new Error("Photo must be 5 MB or smaller"));
+        }
         resolve({
-          contentType: file.type || "image/jpeg",
+          contentType,
           dataBase64,
           meta: { fileName: file.name, colorName: await dominantColorName(dataBase64) },
         });
@@ -165,10 +200,10 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
         return;
       }
       const result = camera
-        ? await Picker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8, base64: true })
+        ? await Picker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.7, base64: true })
         : await Picker.launchImageLibraryAsync({
             mediaTypes: ["images"],
-            quality: 0.8,
+            quality: 0.7,
             base64: true,
             allowsMultipleSelection: replaceAt === null,
             selectionLimit: replaceAt === null ? MAX_PHOTOS - imageUrls.length : 1,
@@ -241,7 +276,12 @@ export function ListingPhotoCapture({ accessToken, imageUrls, coverUrl, title, o
               }
               accessibilityState={{ selected: isCover, disabled: busy }}
               disabled={busy || (!url && nextEmpty < 0)}
-              onPress={() => (url ? onChange(imageUrls, url) : takePhoto(null))}
+              onPress={() => {
+                if (url) {
+                  onChange(imageUrls, url);
+                  if (url !== cover) onCoverChange?.(url);
+                } else takePhoto(null);
+              }}
               style={({ pressed }) => [
                 styles.slot,
                 isCover && styles.slotCover,

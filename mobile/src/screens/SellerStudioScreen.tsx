@@ -1844,10 +1844,15 @@ function ListingEditor({
     lastMeta.current = [...lastMeta.current, ...meta];
     const base: ListingDraft = { ...draft, image_urls: nextUrls, image_url: coverUrl };
     onChange(base);
-    void runVision(base, coverUrl || urls[0] || "");
+    // Identify the photo just added (capture, upload, replace —
+    // single or multiple), not a cover from an earlier photo.
+    void runVision(base, urls[0] || coverUrl || "");
   };
   const regenerate = () => {
     void runVision(draft, draft.image_url || draft.image_urls[0] || "");
+  };
+  const onCoverChange = (coverUrl: string) => {
+    void runVision({ ...draft, image_url: coverUrl }, coverUrl);
   };
   // Import from product URL (v1.0.15): paste a product page link
   // (Nike/Amazon/...) or direct image link; backend extracts the
@@ -2002,7 +2007,7 @@ function ListingEditor({
         <View style={styles.suggestCard}>
           <Text style={styles.meta}>{suggestMessage}</Text>
           <View style={styles.chipRow}>
-            <Chip label="Try AI suggestion again" selected={false} onPress={regenerate} />
+            <Chip label="Retry AI identification" selected={false} onPress={regenerate} />
           </View>
         </View>
       ) : (
@@ -2059,6 +2064,7 @@ function ListingEditor({
         title={draft.listing_type === "giveaway" ? "Prize photos" : "Product photos"}
         onChange={(image_urls, cover) => set({ image_urls, image_url: cover })}
         onPhotosAdded={onPhotosAdded}
+        onCoverChange={onCoverChange}
       />
       <TextInput
         value={draft.image_url.startsWith("/uploads/") ? "" : draft.image_url}
