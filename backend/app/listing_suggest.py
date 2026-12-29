@@ -60,7 +60,7 @@ def category_key(name: str) -> str:
     return name.strip().lower()
 
 
-def _prompt(existing_categories: list[str]) -> str:
+def _prompt(existing_categories: list[str], context_title: str = "") -> str:
     known = ", ".join(dict.fromkeys([*SAMPLE_CATEGORIES, *existing_categories]))
     return (
         "You identify ONE product in a seller's listing photo for a live "
@@ -85,6 +85,12 @@ def _prompt(existing_categories: list[str]) -> str:
         "- Basis: one short plain-words sentence saying what you saw.\n"
         "- If no product is clearly identifiable, confidence 'low', title '' "
         "and description ''.\n"
+        + (
+            "- Supplied page title (a fact from the seller's product "
+            f"page, use it only if it matches the photo): {context_title!r}. "
+            "Do not copy any other page text.\n"
+            if context_title else ""
+        )
     )
 
 
@@ -135,6 +141,7 @@ async def call_gemini_vision(
     image_bytes: bytes,
     content_type: str,
     existing_categories: list[str],
+    context_title: str = "",
 ) -> dict:
     """Ask Gemini to identify the product. Returns suggestion dict or
     {available: False, reason, message}. Never raises for provider
@@ -155,7 +162,7 @@ async def call_gemini_vision(
     payload = {
         "contents": [{
             "parts": [
-                {"text": _prompt(existing_categories)},
+                {"text": _prompt(existing_categories, context_title)},
                 {"inline_data": {
                     "mime_type": content_type,
                     "data": base64.b64encode(image_bytes).decode("ascii"),

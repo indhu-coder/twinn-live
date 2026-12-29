@@ -32,6 +32,7 @@ from app.listing_suggest import (
     category_key,
     normalize_category,
 )
+from app.listing_import import import_from_url
 from app.notifications import enqueue_live_notifications
 from app.settlement_state import (
     make_snapshot,
@@ -1515,6 +1516,29 @@ async def listing_suggest(
         raise HTTPException(status_code=422, detail="File contents do not match an image")
     existing = await _seller_category_names(db, seller_id)
     return await call_gemini_vision(image_bytes, content_type, existing)
+
+
+class ListingImportUrlRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+@router.post("/listing-import-url")
+async def listing_import_url(
+    body: ListingImportUrlRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Import a listing from a product page / image URL (v1.0.15).
+
+    Backend safely fetches the page (SSRF-guarded), extracts the
+    main image + title/price metadata, and Gemini identifies the
+    image. Returns editable suggestion + image_url + suggested
+    page price, or clean {available: false, reason, message}.
+    """
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    existing = await _seller_category_names(db, seller_id)
+    return await import_from_url(body.url, existing)
 
 
 @router.post("/{show_id}/items", status_code=status.HTTP_201_CREATED)

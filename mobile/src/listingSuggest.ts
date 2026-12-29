@@ -165,3 +165,79 @@ function colorName(r: number, g: number, b: number): string {
   if (h < 320) return "Purple";
   return "Pink";
 }
+
+export type UrlImportResult = {
+  suggestion: ListingSuggestion | null;
+  /** Direct product image URL extracted by the backend, if any. */
+  imageUrl: string;
+  /** Price shown on the source page (seller edits; never auto-set). */
+  suggestedPrice: string;
+  currency: string;
+  pageTitle: string;
+  message: string;
+};
+
+/**
+ * Import from a product page URL (or direct image URL): backend
+ * safely fetches the page, extracts the main image, and Gemini
+ * identifies it. Never throws; failures return an honest message.
+ */
+export async function importFromProductUrl(
+  accessToken: string,
+  url: string,
+): Promise<UrlImportResult> {
+  const empty: UrlImportResult = {
+    suggestion: null, imageUrl: "", suggestedPrice: "",
+    currency: "", pageTitle: "", message: "",
+  };
+  try {
+    const r = await apiRequest<{
+      available?: boolean;
+      title?: string;
+      description?: string;
+      category?: string;
+      confidence?: string;
+      basis?: string;
+      message?: string;
+      image_url?: string;
+      suggested_price?: string;
+      currency?: string;
+      page_title?: string;
+    }>("/api/shows/listing-import-url", accessToken, {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+    const result: UrlImportResult = {
+      ...empty,
+      imageUrl: r?.image_url ?? "",
+      suggestedPrice: r?.suggested_price ?? "",
+      currency: r?.currency ?? "",
+      pageTitle: r?.page_title ?? "",
+      message: r?.message ?? "",
+    };
+    if (!r?.available || !r.title) {
+      result.message =
+        result.message ||
+        "Could not import that link. Add the photo and details manually.";
+      return result;
+    }
+    result.suggestion = {
+      title: r.title,
+      description: r.description ?? "",
+      category: r.category ?? "",
+      confidence:
+        r.confidence === "high" || r.confidence === "low"
+          ? r.confidence
+          : "medium",
+      basis: r.basis ?? "identified from the product page image",
+      source: "vision",
+    };
+    return result;
+  } catch {
+    return {
+      ...empty,
+      message:
+        "Import is unavailable right now. Add the photo and details manually.",
+    };
+  }
+}
