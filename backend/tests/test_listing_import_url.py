@@ -1,6 +1,8 @@
-"""v1.0.15: product URL import (mocked fetch + mocked Gemini).
+"""v1.0.15/v1.0.16: product URL import (mocked fetch + Gemini).
 
-No real Nike fetch and no real Gemini call is made.
+No real Nike fetch and no real Gemini call is made. v1.0.16:
+when Gemini is unavailable, title/description/category come
+from page metadata — never an image-only import.
 """
 import pytest
 
@@ -194,15 +196,98 @@ async def test_import_no_image_and_blocked_site_honest(monkeypatch):
     assert "manually" in result["message"] or "blocked" in result["message"]
 
 
-@pytest.mark.asyncio
-async def test_import_missing_key_still_returns_image(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+NIKE_PAGE_HTML = b"""<html><head>
+<title>Buy Nike Domain 3 Low Cricket Shoes Online | Nike India</title>
+<meta property="og:title" content="Buy Nike Domain 3 Low Cricket Shoes Online | Nike India">
+<meta property="og:image" content="https://cdn.example.com/domain3.png">
+<meta property="product:price:amount" content="13995">
+<meta property="product:price:currency" content="INR">
+</head><body>Colour Shown: White|Bright Crimson|Mystic Dates
+Style: IZ4812-100
+long page description that must not be copied verbatim into the listing
+</body></html>"""
+
+
+def _mock_nike_page(monkeypatch):
     _mock_fetch(monkeypatch, {
-        "https://cdn.example.com/shoe.png": (
-            "https://cdn.example.com/shoe.png", "image/png", PNG,
+        "https://www.nike.in/nike-react-domain-3/p/29403288": (
+            "https://www.nike.in/nike-react-domain-3/p/29403288",
+            "text/html", NIKE_PAGE_HTML,
+        ),
+        "https://cdn.example.com/domain3.png": (
+            "https://cdn.example.com/domain3.png", "image/png", PNG,
         ),
     })
-    result = await import_from_url("https://cdn.example.com/shoe.png", [])
+
+
+@pytest.mark.parametrize("reason", [
+    "not_configured", "provider_error", "rate_limited", "low_signal",
+])
+@pytest.mark.asyncio
+async def test_import_metadata_fallback_when_ai_unavailable(
+    monkeypatch, reason,
+):
+    _mock_nike_page(monkeypatch)
+    _mock_gemini(monkeypatch, {
+        "available": False, "reason": reason,
+        "message": "AI unavailable.",
+    })
+    result = await import_from_url(
+        "https://www.nike.in/nike-react-domain-3/p/29403288", [],
+    )
+    # Image AND title/description/category — never image-only.
+    assert result["available"] is True
+    assert result["source"] == "page"
+    assert result["ai_reason"] == reason
+    assert result["image_url"] == "https://cdn.example.com/domain3.png"
+    assert result["title"] == "Nike Domain 3 Low Cricket Shoes"
+    assert result["category"] == "Sneakers"
+    assert "White|Bright Crimson|Mystic Dates" in result["description"]
+    assert "IZ4812-100" in result["description"]
+    assert "₹13,995" in result["description"]
+    assert "must not be copied" not in result["description"]
+    assert "product page" in result["message"]
+    assert result["suggested_price"] == "13995"
+
+
+@pytest.mark.asyncio
+async def test_import_ai_success_preferred_over_metadata(monkeypatch):
+    _mock_nike_page(monkeypatch)
+    _mock_gemini(monkeypatch)  # default AI success
+    result = await import_from_url(
+        "https://www.nike.in/nike-react-domain-3/p/29403288", [],
+    )
+    assert result["available"] is True
+    assert result["source"] == "vision"
+    assert result["description"] == \
+        "White cricket shoes with crimson accents."
+
+
+@pytest.mark.asyncio
+async def test_import_missing_key_direct_image_filename(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    _mock_fetch(monkeypatch, {
+        "https://cdn.example.com/nike-domain-cricket-shoes.png": (
+            "https://cdn.example.com/nike-domain-cricket-shoes.png",
+            "image/png", PNG,
+        ),
+        "https://cdn.example.com/a1b2c3d4e5f6.png": (
+            "https://cdn.example.com/a1b2c3d4e5f6.png",
+            "image/png", PNG,
+        ),
+    })
+    result = await import_from_url(
+        "https://cdn.example.com/nike-domain-cricket-shoes.png", [],
+    )
+    assert result["available"] is True
+    assert result["source"] == "filename"
+    assert result["title"] == "Nike Domain Cricket Shoes"
+    assert result["description"] == ""  # never invented
+    assert result["category"] == "Sneakers"
+    # Hash filename: honest blank, image still imported.
+    result = await import_from_url(
+        "https://cdn.example.com/a1b2c3d4e5f6.png", [],
+    )
     assert result["available"] is False
     assert result["reason"] == "not_configured"
-    assert result["image_url"] == "https://cdn.example.com/shoe.png"
+    assert result["image_url"] == "https://cdn.example.com/a1b2c3d4e5f6.png"

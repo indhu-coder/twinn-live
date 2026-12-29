@@ -27,7 +27,9 @@ export type ListingSuggestion = {
   confidence: "high" | "medium" | "low";
   /** Plain-words basis, shown to the seller. */
   basis: string;
-  source: "vision";
+  /** vision = AI read the photo; page = facts from the product
+   * page (AI unavailable); filename = image file name only. */
+  source: "vision" | "page" | "filename";
 };
 
 export type VisionResult = {
@@ -164,4 +166,91 @@ function colorName(r: number, g: number, b: number): string {
   if (h < 260) return "Blue";
   if (h < 320) return "Purple";
   return "Pink";
+}
+
+export type UrlImportResult = {
+  suggestion: ListingSuggestion | null;
+  /** Direct product image URL extracted by the backend, if any. */
+  imageUrl: string;
+  /** Price shown on the source page (seller edits; never auto-set). */
+  suggestedPrice: string;
+  currency: string;
+  pageTitle: string;
+  message: string;
+};
+
+/**
+ * Import from a product page URL (or direct image URL): backend
+ * safely fetches the page, extracts the main image, and Gemini
+ * identifies it. Never throws; failures return an honest message.
+ */
+export async function importFromProductUrl(
+  accessToken: string,
+  url: string,
+): Promise<UrlImportResult> {
+  const empty: UrlImportResult = {
+    suggestion: null, imageUrl: "", suggestedPrice: "",
+    currency: "", pageTitle: "", message: "",
+  };
+  try {
+    const r = await apiRequest<{
+      available?: boolean;
+      title?: string;
+      description?: string;
+      category?: string;
+      confidence?: string;
+      basis?: string;
+      source?: string;
+      message?: string;
+      image_url?: string;
+      suggested_price?: string;
+      currency?: string;
+      page_title?: string;
+    }>("/api/shows/listing-import-url", accessToken, {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
+    const result: UrlImportResult = {
+      ...empty,
+      imageUrl: r?.image_url ?? "",
+      suggestedPrice: r?.suggested_price ?? "",
+      currency: r?.currency ?? "",
+      pageTitle: r?.page_title ?? "",
+      message: r?.message ?? "",
+    };
+    if (!r?.available || !r.title) {
+      result.message =
+        result.message ||
+        "Could not import that link. Add the photo and details manually.";
+      return result;
+    }
+    const source =
+      r.source === "page" || r.source === "filename"
+        ? r.source
+        : "vision";
+    result.suggestion = {
+      title: r.title,
+      description: r.description ?? "",
+      category: r.category ?? "",
+      confidence:
+        r.confidence === "high" || r.confidence === "low"
+          ? r.confidence
+          : "medium",
+      basis:
+        r.basis ??
+        (source === "page"
+          ? "Details from product page — edit before listing"
+          : source === "filename"
+            ? "Title from the image file name — edit before listing"
+            : "identified from the product page image"),
+      source,
+    };
+    return result;
+  } catch {
+    return {
+      ...empty,
+      message:
+        "Import is unavailable right now. Add the photo and details manually.",
+    };
+  }
 }

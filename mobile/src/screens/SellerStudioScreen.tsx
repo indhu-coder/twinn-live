@@ -22,7 +22,7 @@ import type { ListingType, ShowItem } from "../components/ItemGallery";
 import { ItemImage } from "../components/ItemImage";
 import { ListingPhotoCapture } from "../components/ListingPhotoCapture";
 import { CategoryPicker } from "../components/Recommendations";
-import { fetchVisionSuggestion, titleFromFileName, type ListingSuggestion, type PhotoMeta } from "../listingSuggest";
+import { fetchVisionSuggestion, importFromProductUrl, titleFromFileName, type ListingSuggestion, type PhotoMeta } from "../listingSuggest";
 import { ButtonLoader } from "../components/ShopOnLoader";
 import { ListingRowsSkeleton, ListRowsSkeleton } from "../components/Skeleton";
 import { useAuth } from "../auth";
@@ -1849,6 +1849,50 @@ function ListingEditor({
   const regenerate = () => {
     void runVision(draft, draft.image_url || draft.image_urls[0] || "");
   };
+  // Import from product URL (v1.0.15): paste a product page link
+  // (Nike/Amazon/...) or direct image link; backend extracts the
+  // main image and AI fills title/description/category. Page price
+  // is only offered as a chip — never auto-set.
+  const [importUrl, setImportUrl] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [pagePrice, setPagePrice] = useState("");
+  const runImport = async () => {
+    const url = importUrl.trim();
+    if (!url || importing) return;
+    setImporting(true);
+    setSuggestMessage("");
+    try {
+      const result = await importFromProductUrl(accessToken, url);
+      const base: ListingDraft = result.imageUrl
+        ? {
+            ...draft,
+            image_url: result.imageUrl,
+            image_urls: [
+              result.imageUrl,
+              ...draft.image_urls.filter((u) => u !== result.imageUrl),
+            ].slice(0, 8),
+          }
+        : draft;
+      if (result.imageUrl) onChange(base);
+      setPagePrice(
+        result.suggestedPrice
+          ? `${result.currency && result.currency !== "INR" ? result.currency + " " : "₹"}${result.suggestedPrice}`
+          : "",
+      );
+      if (result.suggestion) {
+        offerSuggestion(result.suggestion, base);
+        // Keep the honest source note (e.g. AI unavailable, details
+        // came from the product page) visible beside the suggestion.
+        if (result.message) setSuggestMessage(result.message);
+      } else {
+        setSuggestion(null);
+        setPending(null);
+        setSuggestMessage(result.message);
+      }
+    } finally {
+      setImporting(false);
+    }
+  };
   return (
     <View style={styles.editorFields}>
       <View style={styles.segmented}>
@@ -1911,7 +1955,17 @@ function ListingEditor({
       ) : suggestion ? (
         <View style={styles.suggestCard}>
           <Text style={styles.suggestTitle}>
-            {pending ? "AI suggestion from your photo" : "Auto-filled by AI from your photo — tap title/description to edit"}
+            {suggestion.source === "page"
+              ? pending
+                ? "Details from the product page"
+                : "Auto-filled from the product page — tap title/description to edit"
+              : suggestion.source === "filename"
+                ? pending
+                  ? "Title from the image file name"
+                  : "Title from the image file name — tap to edit, add a description"
+                : pending
+                  ? "AI suggestion from your photo"
+                  : "Auto-filled by AI from your photo — tap title/description to edit"}
           </Text>
           {pending ? (
             <>
@@ -1923,10 +1977,15 @@ function ListingEditor({
             </>
           ) : null}
           <Text style={styles.meta}>
-            {suggestion.confidence} confidence · {suggestion.basis}. Check
-            title, author/brand and category before saving — everything
-            stays editable.
+            {suggestion.source === "vision"
+              ? `${suggestion.confidence} confidence · ${suggestion.basis}. `
+              : `${suggestion.basis}. `}
+            Check title, author/brand and category before saving —
+            everything stays editable.
           </Text>
+          {suggestMessage ? (
+            <Text style={styles.meta}>{suggestMessage}</Text>
+          ) : null}
           <View style={styles.chipRow}>
             {pending ? (
               <>
@@ -1934,7 +1993,9 @@ function ListingEditor({
                 <Chip label="Keep mine" selected={false} onPress={() => setPending(null)} />
               </>
             ) : null}
-            <Chip label="Regenerate suggestion" selected={false} onPress={regenerate} />
+            {suggestion.source === "vision" ? (
+              <Chip label="Regenerate suggestion" selected={false} onPress={regenerate} />
+            ) : null}
           </View>
         </View>
       ) : suggestMessage ? (
@@ -1950,6 +2011,47 @@ function ListingEditor({
           and category — fully editable. Fill the frame with the product.
         </Text>
       )}
+      <View style={styles.suggestCard}>
+        <Text style={styles.suggestTitle}>Import from product URL</Text>
+        <Text style={styles.meta}>
+          Paste a product page link (Nike, Amazon, any shop) or a direct
+          image link — photo, title, description and category fill from
+          the page (AI identifies the photo when available). Everything
+          stays editable.
+        </Text>
+        <TextInput
+          value={importUrl}
+          onChangeText={setImportUrl}
+          accessibilityLabel="Product page URL to import"
+          placeholder="https://www.nike.in/… product link"
+          autoCapitalize="none"
+          keyboardType="url"
+          placeholderTextColor={colors.muted}
+          style={styles.input}
+        />
+        <View style={styles.chipRow}>
+          <Chip
+            label={importing ? "Importing…" : "Import from URL"}
+            selected={false}
+            onPress={() => void runImport()}
+          />
+          {pagePrice && draft.listing_type !== "giveaway" ? (
+            <Chip
+              label={`Use page price ${pagePrice}`}
+              selected={false}
+              onPress={() =>
+                set({ starting_price: pagePrice.replace(/[^0-9.]/g, "") })
+              }
+            />
+          ) : null}
+        </View>
+        {pagePrice ? (
+          <Text style={styles.meta}>
+            Page price {pagePrice} — tap to use it as your price, or type
+            your own below. It is never set automatically.
+          </Text>
+        ) : null}
+      </View>
       <ListingPhotoCapture
         accessToken={accessToken}
         imageUrls={draft.image_urls}
