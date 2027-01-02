@@ -37,6 +37,8 @@ type Props = {
    * host gets compact icon controls only, and buyers never see any
    * camera tiles/options. */
   setupMode?: boolean;
+  /** Seller picked AI Avatar in setup toggle. */
+  onAvatarMode?: () => void;
 };
 
 type HostState = "off" | "starting" | "preview" | "connecting" | "live" | "error";
@@ -150,8 +152,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string) {
  * when there is truly no track, and offers tap-to-unmute when the
  * browser blocks audio autoplay.
  */
-export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, setupMode = false }: Props) {
-  const [mode, setMode] = useState<"product" | "camera">(isHost ? "product" : "camera");
+export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, setupMode = false, onAvatarMode }: Props) {
+  const [mode, setMode] = useState<"product" | "camera" | "avatar">(isHost ? "product" : "camera");
   const [hostState, setHostState] = useState<HostState>("off");
   const [status, setStatus] = useState("");
   const [micOn, setMicOn] = useState(true);
@@ -760,6 +762,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
               [
                 ["product", "Product image"],
                 ["camera", "My camera"],
+                ["avatar", "AI Avatar"],
               ] as const
             ).map(([key, label]) => {
               const selected = mode === key;
@@ -771,6 +774,7 @@ export function LiveCamera({ showId, authToken, isHost, fallback, height = 520, 
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setMode(key);
+                    if (key === "avatar") onAvatarMode?.();
                     if (key === "camera" && hostState !== "live" && !busy) void allowCameraAndGoLive();
                   }}
                   style={({ pressed }) => [

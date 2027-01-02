@@ -35,6 +35,19 @@ from app.listing_suggest import (
     normalize_category,
 )
 from app.listing_import import import_from_url
+from app.avatar_host import (
+    AVATAR_ANSWER_COOLDOWN_SECONDS,
+    VOICE_LANGS,
+    avatar_cooldown_key,
+    broadcast_avatar_answer,
+    build_present_event,
+    clear_and_broadcast_stop,
+    generate_avatar_answer,
+    generate_avatar_script,
+    question_eligibility,
+    read_present_state,
+    store_and_broadcast_present,
+)
 from app.notifications import enqueue_live_notifications
 from app.settlement_state import (
     make_snapshot,
@@ -1637,6 +1650,250 @@ async def listing_import_url(
     return await import_from_url(body.url, existing)
 
 
+class AvatarScriptRequest(BaseModel):
+    show_id: str = Field(min_length=1, max_length=80)
+    item_id: str | None = Field(default=None, max_length=80)
+    voice_lang: str = Field(default="en-IN", max_length=10)
+
+
+@router.post("/avatar-script")
+async def avatar_script(
+    body: AvatarScriptRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Spoken pitch for the AI Avatar host (v1.0.21).
+
+    Gemini from the listing's own facts, or a labelled fact-based
+    template when AI is unavailable. Editable before presenting.
+    """
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    show = await _owned_show(db, body.show_id, seller_id)
+    item = None
+    if body.item_id:
+        try:
+            item_uuid = uuid.UUID(body.item_id)
+        except ValueError:
+            item_uuid = None
+        if item_uuid is not None:
+            item = await db.scalar(
+                select(AuctionItem).where(
+                    AuctionItem.id == item_uuid,
+                    AuctionItem.show_id == show.id,
+                )
+            )
+    if item is None:
+        item = await db.scalar(
+            select(AuctionItem)
+            .where(AuctionItem.show_id == show.id)
+            .order_by(AuctionItem.sort_order, AuctionItem.created_at)
+        )
+    if item is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Add a listing first, then generate the avatar script",
+        )
+    result = await generate_avatar_script(
+        {
+            "title": item.title,
+            "description": item.description or "",
+            "category": item.category or "",
+            "price": str(item.starting_price),
+            "currency": show.currency,
+        },
+        body.voice_lang if body.voice_lang in VOICE_LANGS else "en-IN",
+    )
+    return {**result, "item_id": str(item.id), "item_title": item.title}
+
+
+class AvatarPresentRequest(BaseModel):
+    script: str = Field(min_length=1, max_length=700)
+    voice_lang: str = Field(default="en-IN", max_length=10)
+    item_id: str | None = Field(default=None, max_length=80)
+    # Consent is enforced server-side too: the photo presented must
+    # be the seller's own profile photo, confirmed in the UI.
+    consent_own_photo: bool = False
+
+
+@router.post("/{show_id}/avatar-present")
+async def avatar_present(
+    show_id: str,
+    body: AvatarPresentRequest,
+    request: Request,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Broadcast AI Avatar presenting; buyers render + speak locally."""
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    show = await _owned_show(db, show_id, seller_id)
+    if show.status in (ShowStatus.ENDED, ShowStatus.CANCELLED):
+        raise HTTPException(status_code=409, detail="This show has ended")
+    if not body.consent_own_photo:
+        raise HTTPException(
+            status_code=422,
+            detail="Confirm this is your photo / you have rights to use it",
+        )
+    seller_user = await db.get(User, seller_id)
+    photo_url = (seller_user.avatar_url or "").strip() if seller_user else ""
+    if not photo_url:
+        raise HTTPException(
+            status_code=422,
+            detail="Add your profile photo first — the AI Avatar presents with your photo",
+        )
+    item_id = None
+    if body.item_id:
+        try:
+            item_uuid = uuid.UUID(body.item_id)
+        except ValueError:
+            item_uuid = None
+        if item_uuid is not None:
+            found = await db.scalar(
+                select(AuctionItem.id).where(
+                    AuctionItem.id == item_uuid,
+                    AuctionItem.show_id == show.id,
+                )
+            )
+            item_id = str(found) if found else None
+    event = build_present_event(
+        show_id=str(show.id),
+        photo_url=photo_url,
+        script=body.script,
+        voice_lang=body.voice_lang,
+        item_id=item_id,
+        seller_name=safe_winner_name(
+            seller_user.display_name, seller_user.email
+        ) if seller_user else "",
+    )
+    engine = request.app.state.auction_engine
+    await store_and_broadcast_present(
+        request.app.state.redis, engine._channel(str(show.id)), event
+    )
+    return {"presenting": True, **event}
+
+
+class AvatarAnswerRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    asker_name: str = Field(default="A buyer", max_length=80)
+    voice_lang: str = Field(default="en-IN", max_length=10)
+    item_id: str | None = Field(default=None, max_length=80)
+    # Seller toggle state, re-checked server-side: toggle off means
+    # the avatar never answers, even if a stale client asks.
+    answers_enabled: bool = False
+
+
+@router.post("/{show_id}/avatar-answer")
+async def avatar_answer(
+    show_id: str,
+    body: AvatarAnswerRequest,
+    request: Request,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Avatar reads a buyer question and answers from listing facts.
+
+    Seller-authenticated (the seller client picks the question);
+    eligibility, cooldown and grounding are enforced here, and the
+    AVATAR_ANSWER event is broadcast so every buyer hears the same.
+    """
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    show = await _owned_show(db, show_id, seller_id)
+    if not body.answers_enabled:
+        return {"answered": False, "skipped": "toggle_off"}
+    eligible, reason = question_eligibility(body.question)
+    if not eligible:
+        return {"answered": False, "skipped": reason}
+    redis = request.app.state.redis
+    # One answer at a time + cooldown between answers.
+    acquired = await redis.set(
+        avatar_cooldown_key(str(show.id)), "1",
+        nx=True, ex=AVATAR_ANSWER_COOLDOWN_SECONDS,
+    )
+    if not acquired:
+        return {"answered": False, "skipped": "cooldown"}
+    present = await read_present_state(redis, str(show.id))
+    if present is None:
+        await redis.delete(avatar_cooldown_key(str(show.id)))
+        return {"answered": False, "skipped": "not_presenting"}
+    item = None
+    wanted = body.item_id or present.get("item_id")
+    if wanted:
+        try:
+            item_uuid = uuid.UUID(str(wanted))
+        except ValueError:
+            item_uuid = None
+        if item_uuid is not None:
+            item = await db.scalar(
+                select(AuctionItem).where(
+                    AuctionItem.id == item_uuid,
+                    AuctionItem.show_id == show.id,
+                )
+            )
+    if item is None:
+        item = await db.scalar(
+            select(AuctionItem)
+            .where(AuctionItem.show_id == show.id)
+            .order_by(AuctionItem.sort_order, AuctionItem.created_at)
+        )
+    facts = {
+        "title": item.title if item else show.title,
+        "description": (item.description or "") if item else "",
+        "category": (item.category or "") if item else "",
+        "price": str(item.starting_price) if item else "",
+        "currency": show.currency,
+        "condition": (item.condition or "") if item else "",
+        "shipping": (
+            "Free shipping" if item and item.shipping_paid_by == "free"
+            else "Shipping paid by seller" if item and item.shipping_paid_by == "seller"
+            else "Shipping paid by buyer" if item else ""
+        ),
+        "quantity": item.quantity if item else None,
+    }
+    result = await generate_avatar_answer(
+        facts, body.question.strip(),
+        body.voice_lang if body.voice_lang in VOICE_LANGS else "en-IN",
+    )
+    asker = safe_winner_name(body.asker_name, "") or "A buyer"
+    event = {
+        "type": "AVATAR_ANSWER",
+        "show_id": str(show.id),
+        "photo_url": present.get("photo_url"),
+        "seller_name": present.get("seller_name") or "",
+        "asker_name": asker,
+        "question": body.question.strip()[:240],
+        "answer": result["answer"],
+        "known": result["known"],
+        "source": result["source"],
+        "voice_lang": result["voice_lang"],
+        "item_id": str(item.id) if item else None,
+        "started_at": int(__import__("time").time() * 1000),
+    }
+    engine = request.app.state.auction_engine
+    await broadcast_avatar_answer(
+        redis, engine._channel(str(show.id)), event
+    )
+    return {"answered": True, **event}
+
+
+@router.post("/{show_id}/avatar-stop")
+async def avatar_stop(
+    show_id: str,
+    request: Request,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    show = await _owned_show(db, show_id, seller_id)
+    engine = request.app.state.auction_engine
+    await clear_and_broadcast_stop(
+        request.app.state.redis, engine._channel(str(show.id)), str(show.id)
+    )
+    return {"presenting": False}
+
+
 @router.post("/{show_id}/items", status_code=status.HTTP_201_CREATED)
 async def create_show_listing(
     show_id: str,
@@ -2712,6 +2969,12 @@ async def _end_show(db: AsyncSession, request: Request, show: Show) -> dict:
     try:
         redis = _redis_client(request)
         if redis is not None:
+            try:
+                await clear_and_broadcast_stop(
+                    redis, engine._channel(str(show.id)), str(show.id)
+                )
+            except Exception:
+                logger.exception("Failed to stop avatar for %s", show.id)
             await redis.publish(
                 engine._channel(str(show.id)),
                 json.dumps(

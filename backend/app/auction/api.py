@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.auth import decode_access_token
 from app.db import AsyncSessionLocal
+from app.avatar_host import read_last_answer, read_present_state
 from app.display_names import safe_winner_name
 from app.models import Bid, Show, User
 
@@ -48,6 +49,13 @@ async def auction_websocket(websocket: WebSocket, auction_id: str) -> None:
         initial_state = None
     if initial_state is not None:
         await websocket.send_json({"type": "auction_state", **initial_state})
+    # New joiner mid-presentation gets the current AI Avatar state.
+    avatar_state = await read_present_state(engine.redis, auction_id)
+    if avatar_state is not None:
+        await websocket.send_json(avatar_state)
+        last_answer = await read_last_answer(engine.redis, auction_id)
+        if last_answer is not None:
+            await websocket.send_json({**last_answer, "replay": True})
     presence_member: str | None = None
     auth_user_id: str | None = None
     authorization = websocket.headers.get("authorization", "")

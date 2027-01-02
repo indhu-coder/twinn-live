@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Animated,
   Pressable,
   ScrollView,
@@ -133,11 +134,16 @@ function FloatingHeart({ offsetX }: { offsetX: number }) {
         styles.floatingHeart,
         {
           transform: [
-            { translateX: offsetX },
             {
               translateY: progress.interpolate({
                 inputRange: [0, 1],
-                outputRange: [0, -190],
+                outputRange: [0, -270],
+              }),
+            },
+            {
+              translateX: progress.interpolate({
+                inputRange: [0, 0.5, 1],
+                outputRange: [offsetX, offsetX - 10, offsetX + 6],
               }),
             },
             {
@@ -154,7 +160,7 @@ function FloatingHeart({ offsetX }: { offsetX: number }) {
         },
       ]}
     >
-      💛
+      ♥
     </Animated.Text>
   );
 }
@@ -301,11 +307,110 @@ export function GiveawayPill({
   );
 }
 
-export function LiveChatOverlay({ chat, compact = false }: { chat: ChatMessage[]; compact?: boolean }) {
+function ChatBubbleRow({
+  message,
+  highlighted,
+}: {
+  message: ChatMessage;
+  highlighted: boolean;
+}) {
+  const anim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const a = Animated.timing(anim, {
+      toValue: 1,
+      duration: 260,
+      useNativeDriver: true,
+    });
+    a.start();
+    return () => a.stop();
+  }, [anim]);
+  return (
+    <Animated.View
+      style={[
+        styles.chatBubbleRow,
+        highlighted && styles.chatBubbleHighlighted,
+        {
+          opacity: anim,
+          transform: [
+            {
+              translateX: anim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [-14, 0],
+              }),
+            },
+          ],
+        },
+      ]}
+    >
+      <Avatar name={message.name} avatarUrl={message.avatarUrl} size={26} />
+      <View style={styles.chatBubbleText}>
+        <Text numberOfLines={1} style={styles.chatBubbleName}>
+          {message.name}
+          {highlighted ? "  ·  AI answering" : ""}
+        </Text>
+        <Text numberOfLines={2} style={styles.chatBubbleMessage}>
+          {message.text}
+        </Text>
+      </View>
+    </Animated.View>
+  );
+}
+
+export function LiveChatOverlay({
+  chat,
+  compact = false,
+  bubbles = false,
+  highlightName,
+  highlightText,
+}: {
+  chat: ChatMessage[];
+  compact?: boolean;
+  /** Sample-video style: dark bubbles bottom-left, max 4. */
+  bubbles?: boolean;
+  highlightName?: string | null;
+  highlightText?: string | null;
+}) {
   const scrollRef = useRef<ScrollView>(null);
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [chat.length]);
+  if (bubbles) {
+    const visible = chat
+      .filter(
+        (message, index, all) =>
+          !message.system ||
+          !all.slice(index + 1).some((m) => m.system && m.text === message.text),
+      )
+      .slice(-4);
+    return (
+      <View style={styles.chatBubbles} pointerEvents="none">
+        {visible.length === 0 ? (
+          <View style={styles.chatBubbleRow}>
+            <Text style={styles.chatBubbleMessage}>
+              Welcome to the room — say hello 👋
+            </Text>
+          </View>
+        ) : null}
+        {visible.map((message) =>
+          message.system ? (
+            <Text key={message.id} numberOfLines={1} style={styles.systemText}>
+              {message.text}
+            </Text>
+          ) : (
+            <ChatBubbleRow
+              key={message.id}
+              message={message}
+              highlighted={Boolean(
+                highlightText &&
+                  message.name === highlightName &&
+                  message.text === highlightText,
+              )}
+            />
+          ),
+        )}
+      </View>
+    );
+  }
   return (
     // Display-only: pointerEvents none so mouse wheel / touch swipe
     // over chat scrolls the vertical feed to the next show.
@@ -349,19 +454,37 @@ export function LiveChatComposer({
   value,
   onChangeText,
   onSend,
+  speakerMuted,
+  onToggleSpeaker,
 }: {
   value: string;
   onChangeText: (text: string) => void;
   onSend: () => void;
+  /** Avatar voice toggle, shown only in AI Avatar mode. */
+  speakerMuted?: boolean;
+  onToggleSpeaker?: () => void;
 }) {
   const [likeCount, setLikeCount] = useState(0);
   const [hearts, setHearts] = useState<{ id: number; x: number }[]>([]);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (alive) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
   const sendHeart = () => {
     setLikeCount((count) => count + 1);
+    if (reduceMotion) return;
     const id = Date.now() + Math.random();
     setHearts((existing) => [
       ...existing.slice(-11),
-      { id, x: Math.round(Math.random() * 36) - 18 },
+      { id, x: Math.round(Math.random() * 24) - 12 },
     ]);
     setTimeout(
       () => setHearts((existing) => existing.filter((heart) => heart.id !== id)),
@@ -387,6 +510,17 @@ export function LiveChatComposer({
           style={({ pressed }) => [styles.composerSend, pressed && styles.pressed]}
         >
           <Text style={styles.composerSendText}>Send</Text>
+        </Pressable>
+      ) : null}
+      {onToggleSpeaker ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={speakerMuted ? "Turn avatar voice on" : "Mute avatar voice"}
+          accessibilityState={{ selected: Boolean(speakerMuted) }}
+          onPress={onToggleSpeaker}
+          style={({ pressed }) => [styles.speakerCircle, pressed && styles.pressed]}
+        >
+          <Text style={styles.speakerIcon}>{speakerMuted ? "🔇" : "🔊"}</Text>
         </Pressable>
       ) : null}
       <View style={styles.heartWrap}>
@@ -421,6 +555,13 @@ type PinnedProps = {
   conditionLabel?: string | null;
   boosted?: boolean;
   youtubeUrl?: string | null;
+  /** Sample-video white product card with a real action button. */
+  sampleCard?: boolean;
+  actionLabel?: string;
+  onAction?: () => void;
+  actionDisabled?: boolean;
+  secondaryLabel?: string;
+  onSecondary?: () => void;
 };
 
 /** Compact pinned-product overlay: thumb, title, price, timer. */
@@ -434,7 +575,67 @@ export function PinnedProductOverlay({
   conditionLabel: _conditionLabel,
   boosted,
   youtubeUrl,
+  sampleCard,
+  actionLabel,
+  onAction,
+  actionDisabled,
+  secondaryLabel,
+  onSecondary,
 }: PinnedProps) {
+  if (sampleCard) {
+    return (
+      <View style={{ gap: 6 }}>
+        <View style={styles.sampleCard}>
+          <View style={styles.sampleThumb}>
+            <ItemImage imageUrl={imageUrl} title={title} height={62} />
+          </View>
+          <View style={styles.sampleInfo}>
+            <Text numberOfLines={2} style={styles.sampleTitle}>
+              {title}
+            </Text>
+            <View style={styles.samplePriceRow}>
+              <Text style={styles.samplePrice}>{priceLabel}</Text>
+              {timerLabel ? (
+                <Text style={styles.sampleTimer}>{timerLabel}</Text>
+              ) : null}
+            </View>
+            <View style={styles.sampleChip}>
+              <Text style={styles.sampleChipText}>
+                {statusLabel} · + shipping + taxes
+              </Text>
+            </View>
+          </View>
+          <View style={styles.sampleActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={actionLabel ?? "Buy Now"}
+              accessibilityState={{ disabled: Boolean(actionDisabled) }}
+              disabled={actionDisabled}
+              onPress={onAction}
+              style={({ pressed }) => [
+                styles.sampleAction,
+                actionDisabled && styles.sampleActionDisabled,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.sampleActionText}>{actionLabel ?? "Buy Now"}</Text>
+            </Pressable>
+            {secondaryLabel && onSecondary ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={secondaryLabel}
+                onPress={onSecondary}
+                style={({ pressed }) => [styles.sampleSecondary, pressed && styles.pressed]}
+              >
+                <Text style={styles.sampleSecondaryText}>{secondaryLabel}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+        {youtubeUrl ? <WatchProductVideo youtubeUrl={youtubeUrl} compact /> : null}
+      </View>
+    );
+  }
   return (
     <View style={{ gap: 6 }}>
     <View style={[styles.pinnedCard, boosted && styles.pinnedCardBoosted]}>
@@ -808,7 +1009,7 @@ const styles = themedStyles(() => StyleSheet.create({
   },
   heartCircle: { width: 42, height: 42, borderRadius: 21, backgroundColor: "rgba(0,0,0,.16)", borderWidth: 1, borderColor: "rgba(255,255,255,.55)", alignItems: "center", justifyContent: "center" },
   heartCount: { color: colors.heartYellow, fontSize: 9, fontWeight: "700", lineHeight: 10, marginTop: -5 },
-  floatingHeart: { position: "absolute", bottom: 0, fontSize: 18 },
+  floatingHeart: { position: "absolute", bottom: 0, fontSize: 22, color: "#ff4d6d", textShadowColor: "rgba(255,255,255,.9)", textShadowRadius: 2 },
   heartButton: {
     width: 44,
     minHeight: 44,
@@ -1000,6 +1201,60 @@ const styles = themedStyles(() => StyleSheet.create({
     marginTop: spacing.sm,
   },
   wonCloseText: { color: colors.liveText, fontSize: 12, fontWeight: "700" },
+  chatBubbles: { alignSelf: "flex-start", width: "76%", maxWidth: 280, gap: 6, zIndex: 15 },
+  chatBubbleRow: {
+    flexDirection: "row", alignItems: "flex-start", gap: 8,
+    alignSelf: "flex-start", maxWidth: "100%",
+    backgroundColor: "rgba(18,18,24,.58)",
+    borderRadius: 16, borderBottomLeftRadius: 5,
+    paddingHorizontal: 9, paddingVertical: 6,
+  },
+  chatBubbleHighlighted: {
+    backgroundColor: "rgba(60,44,4,.78)",
+    borderWidth: 1, borderColor: colors.heartYellow,
+  },
+  chatBubbleName: { color: "rgba(255,255,255,.72)", fontSize: 10, fontWeight: "700", lineHeight: 13 },
+  chatBubbleMessage: { color: "#ffffff", fontSize: 12, fontWeight: "600", lineHeight: 16 },
+  speakerCircle: {
+    width: 42, height: 42, borderRadius: 21,
+    backgroundColor: "rgba(0,0,0,.42)",
+    borderWidth: 1, borderColor: "rgba(255,255,255,.55)",
+    alignItems: "center", justifyContent: "center",
+  },
+  speakerIcon: { fontSize: 17 },
+  sampleCard: {
+    flexDirection: "row", alignItems: "center", gap: 10,
+    backgroundColor: "#ffffff",
+    borderRadius: 16,
+    padding: 10,
+    marginRight: 52,
+    shadowColor: "#000000", shadowOpacity: 0.28, shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 }, elevation: 5,
+    zIndex: 16,
+  },
+  sampleThumb: { width: 62, height: 62, borderRadius: 10, overflow: "hidden", backgroundColor: "#f4f4f6" },
+  sampleInfo: { flex: 1, minWidth: 0, gap: 3 },
+  sampleTitle: { color: "#17171c", fontSize: 13, fontWeight: "700", lineHeight: 17 },
+  samplePriceRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  samplePrice: { color: colors.shopPink, fontSize: 16, fontWeight: "800" },
+  sampleTimer: { color: "#e53935", fontSize: 12, fontWeight: "800" },
+  sampleChip: { alignSelf: "flex-start", backgroundColor: "#f1f1f4", borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2 },
+  sampleChipText: { color: "#55555f", fontSize: 9, fontWeight: "700" },
+  sampleActions: { gap: 6, alignItems: "stretch" },
+  sampleAction: {
+    minWidth: 92, minHeight: 42, borderRadius: 10,
+    backgroundColor: colors.shopPink,
+    alignItems: "center", justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  sampleActionDisabled: { backgroundColor: "#b9b9c2" },
+  sampleActionText: { color: "#ffffff", fontSize: 13, fontWeight: "800", textAlign: "center" },
+  sampleSecondary: {
+    minHeight: 32, borderRadius: 10,
+    borderWidth: 1, borderColor: "#d8d8e0",
+    alignItems: "center", justifyContent: "center", paddingHorizontal: 10,
+  },
+  sampleSecondaryText: { color: "#33333c", fontSize: 11, fontWeight: "700" },
   bidBarWrap: { gap: 6 },
   winningLine: { color: colors.liveText, fontSize: 12, fontWeight: "800", textShadowColor: "rgba(0,0,0,.9)", textShadowRadius: 4 },
   winningRow: { flexDirection: "row", alignItems: "center", gap: 7 },

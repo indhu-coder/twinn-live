@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { getApiBaseUrl, getWsBaseUrl } from "../api";
+import type { AvatarAnswer, AvatarPresent } from "../avatarHost";
 
 export type ChatMessage = {
   id: string;
@@ -57,6 +58,10 @@ type AuctionSocketState = {
   lastGiveaway: { title: string; winnerId: string | null; winnerName: string | null; at: number } | null;
   role: "host" | "viewer";
   connected: boolean;
+  /** AI Avatar presenting state (seller photo + script), or null. */
+  avatarPresent: AvatarPresent | null;
+  /** Latest avatar chat Q&A, or null. */
+  avatarAnswer: AvatarAnswer | null;
   placeBid: () => boolean;
   /** Custom bid: amount in cents, must be >= nextMinimumBidCents. */
   placeBidAmount: (amountCents: number) => boolean;
@@ -120,6 +125,8 @@ export function useAuctionSocket(
   const hasWinnerRef = useRef(false);
   const winnerIdRef = useRef<string | null>(null);
   const [role, setRole] = useState<"host" | "viewer">("viewer");
+  const [avatarPresent, setAvatarPresent] = useState<AvatarPresent | null>(null);
+  const [avatarAnswer, setAvatarAnswer] = useState<AvatarAnswer | null>(null);
   const [connected, setConnected] = useState(false);
   const bidPendingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
@@ -525,6 +532,8 @@ export function useAuctionSocket(
           setCountdown("00:00");
         }
         setSettlementEventSeq((seq) => seq + 1);
+        setAvatarPresent(null);
+        setAvatarAnswer(null);
         pushSystemChat("Show ended by the seller", "show-ended");
       }
       if (message.type === "DEMO_RESET") {
@@ -581,6 +590,38 @@ export function useAuctionSocket(
           `buy-now-${String(message.item_id ?? title)}-${String(message.quantity_remaining ?? "")}-${Date.now()}`,
         );
         setSettlementEventSeq((seq) => seq + 1);
+      }
+      if (message.type === "AVATAR_PRESENT") {
+        setAvatarPresent({
+          photoUrl: typeof message.photo_url === "string" ? message.photo_url : null,
+          script: typeof message.script === "string" ? message.script : "",
+          voiceLang: typeof message.voice_lang === "string" ? message.voice_lang : "en-IN",
+          itemId: typeof message.item_id === "string" ? message.item_id : null,
+          sellerName: typeof message.seller_name === "string" ? message.seller_name : "",
+          startedAt: typeof message.started_at === "number" ? message.started_at : Date.now(),
+        });
+        setAvatarAnswer(null);
+      }
+      if (message.type === "AVATAR_ANSWER") {
+        const answer: AvatarAnswer = {
+          askerName: typeof message.asker_name === "string" ? message.asker_name : "A buyer",
+          question: typeof message.question === "string" ? message.question : "",
+          answer: typeof message.answer === "string" ? message.answer : "",
+          voiceLang: typeof message.voice_lang === "string" ? message.voice_lang : "en-IN",
+          startedAt: typeof message.started_at === "number" ? message.started_at : Date.now(),
+          replay: message.replay === true,
+        };
+        setAvatarAnswer(answer);
+        if (!answer.replay && answer.answer) {
+          pushSystemChat(
+            `AI host: ${answer.answer}`,
+            `avatar-answer-${answer.startedAt}`,
+          );
+        }
+      }
+      if (message.type === "AVATAR_STOP") {
+        setAvatarPresent(null);
+        setAvatarAnswer(null);
       }
       if (message.type === "chat") {
         const incomingId = String(message.id ?? `${Date.now()}`);
@@ -732,6 +773,8 @@ export function useAuctionSocket(
     lastGiveaway,
     role,
     connected,
+    avatarPresent,
+    avatarAnswer,
     placeBid,
     placeBidAmount,
     sendChat,

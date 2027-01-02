@@ -15,6 +15,8 @@ import { useCurrency } from "../currency";
 import { colors, radii, spacing, themedStyles } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
 import { Avatar } from "../components/Avatar";
+import { AvatarCaption, AvatarSetupPanel, AvatarStage } from "../components/AvatarHost";
+import { stopAvatarSpeech } from "../avatarHost";
 import { Toast } from "../components/Toast";
 import { ItemGallery, formatPrice, listingTypeOf } from "../components/ItemGallery";
 import type { ShowItem } from "../components/ItemGallery";
@@ -86,6 +88,9 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   const [viewerCount, setViewerCount] = useState<number | null>(null);
   const [giveawayEntries, setGiveawayEntries] = useState<number | null>(null);
   const [wonDismissedFor, setWonDismissedFor] = useState<string | null>(null);
+  const [avatarPanelOpen, setAvatarPanelOpen] = useState(false);
+  const [avatarVoiceOff, setAvatarVoiceOff] = useState(false);
+  const [avatarPhotoUrl, setAvatarPhotoUrl] = useState<string | null>(null);
   // Reference layout: stage is full-bleed edge to edge; in feed
   // mode it fills the whole page and every control overlays it.
   const stageHeight = feedMode && pageHeight ? pageHeight : 660;
@@ -341,6 +346,44 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
   // Camera setup panel: seller only, before go-live only. Once the
   // show is live (incl. between items / sold) it never returns.
   const cameraSetupMode = isHost && !showLive && !showEnded && !auction.pinnedItemId;
+  const avatarPresenting = Boolean(auction.avatarPresent);
+  // Sample-video product card (avatar mode): white card, real
+  // Buy Now for buy-now listings, real Bid for live auctions.
+  const avatarCardItem = pinnedShowItem ?? nextQueuedItem ?? null;
+  const avatarCardType = avatarCardItem ? listingTypeOf(avatarCardItem) : "auction";
+  const avatarActionLabel = isHost
+    ? "Your listing"
+    : showEnded || auction.isEnded
+      ? auction.hasWinner
+        ? "Sold"
+        : "Ended"
+      : avatarCardType === "buy_now"
+        ? buyNowBusyId === avatarCardItem?.item_id
+          ? "Buying…"
+          : "Buy Now"
+        : auction.pinnedItemId
+          ? `Bid ${formatMoney(auction.nextMinimumBidCents)}`
+          : "Up next";
+  const avatarActionDisabled =
+    isHost ||
+    showEnded ||
+    auction.isEnded ||
+    !avatarCardItem ||
+    (avatarCardType === "buy_now"
+      ? !showLive || buyNowBusyId === avatarCardItem.item_id
+      : !auction.pinnedItemId);
+  const avatarPauseAnswers =
+    auction.isEnded || showEnded ||
+    (liveNow && auction.countdown !== "00:00" &&
+      Number(auction.countdown.split(":")[1] ?? 99) <= 5);
+  const stopAvatar = async () => {
+    stopAvatarSpeech();
+    try {
+      await apiRequest(`/api/shows/${resolvedShowId}/avatar-stop`, authToken, {
+        method: "POST", body: JSON.stringify({}),
+      });
+    } catch { /* socket stop event / local state still clears */ }
+  };
 
   const submitChat = () => {
     auction.sendChat(chatInput);
@@ -491,6 +534,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
               authToken={authToken}
               isHost={isHost}
               setupMode={cameraSetupMode}
+              onAvatarMode={() => setAvatarPanelOpen(true)}
               height={stageHeight}
               fallback={
                 <ItemImage
@@ -591,16 +635,55 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           />
           {/* Bottom overlay stack over the stage: composer, winning
               line, pinned row, Custom/Bid — no black bars. */}
+
+      {auction.avatarPresent ? (
+        <AvatarStage
+          present={auction.avatarPresent}
+          answer={auction.avatarAnswer}
+          isHost={isHost}
+          voiceOff={avatarVoiceOff}
+          onStop={isHost ? () => void stopAvatar() : undefined}
+        />
+      ) : null}
+      {isHost && avatarPanelOpen && resolvedShowId ? (
+        <AvatarSetupPanel
+          showId={resolvedShowId}
+          authToken={authToken}
+          photoUrl={avatarPhotoUrl ?? user?.avatar_url ?? sellerAvatarUrl}
+          sellerName={sellerName || user?.display_name || "Seller"}
+          itemId={auction.pinnedItemId ?? nextQueuedItem?.item_id ?? null}
+          itemTitle={auction.pinnedItem ?? nextQueuedItem?.title ?? ""}
+          presenting={avatarPresenting}
+          chat={auction.chat}
+          pauseAnswers={avatarPauseAnswers}
+          onClose={() => setAvatarPanelOpen(false)}
+          onPhotoChanged={setAvatarPhotoUrl}
+          onPresentingChange={() => undefined}
+        />
+      ) : null}
           <View style={styles.bottomStack} pointerEvents="box-none">
             {!auction.connected ? (
               <Text style={styles.reconnectText}>Reconnecting live chat & bids…</Text>
             ) : null}
-            <LiveChatOverlay chat={auction.chat} compact={cameraSetupMode} />
-            <LiveChatComposer
-              value={chatInput}
-              onChangeText={setChatInput}
-              onSend={submitChat}
+            <LiveChatOverlay
+              chat={auction.chat}
+              compact={cameraSetupMode}
+              bubbles={avatarPresenting}
+              highlightName={auction.avatarAnswer?.askerName ?? null}
+              highlightText={auction.avatarAnswer?.question ?? null}
             />
+            {auction.avatarPresent ? (
+              <AvatarCaption
+                present={auction.avatarPresent}
+                answer={auction.avatarAnswer}
+              />
+            ) : (
+              <LiveChatComposer
+                value={chatInput}
+                onChangeText={setChatInput}
+                onSend={submitChat}
+              />
+            )}
             {liveNow && auction.hasWinner && winnerName ? (
               <WinningLine
                 name={winnerName}
@@ -616,9 +699,11 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             title={auction.pinnedItem ?? nextQueuedItem?.title ?? "Up next"}
             imageUrl={auction.pinnedItemImageUrl ?? pinnedShowItem?.image_url ?? nextQueuedItem?.image_url}
             priceLabel={
-              !auction.pinnedItemId && nextQueuedItem
-                ? formatPrice(nextQueuedItem.starting_price, showCurrency)
-                : formatMoney(auction.isEnded ? frozenCents : auction.currentBidCents)
+              avatarCardType === "buy_now" && avatarCardItem
+                ? formatPrice(avatarCardItem.starting_price, showCurrency)
+                : !auction.pinnedItemId && nextQueuedItem
+                  ? formatPrice(nextQueuedItem.starting_price, showCurrency)
+                  : formatMoney(auction.isEnded ? frozenCents : auction.currentBidCents)
             }
             estimateLabel={estimate((auction.isEnded ? frozenCents : auction.currentBidCents) / 100)}
           timerLabel={auction.isEnded ? endedLabel : auction.countdown}
@@ -638,7 +723,32 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             }
             boosted={boosted}
             youtubeUrl={pinnedShowItem?.youtube_url ?? nextQueuedItem?.youtube_url}
+            sampleCard={avatarPresenting}
+            actionLabel={avatarActionLabel}
+            actionDisabled={avatarActionDisabled}
+            onAction={() => {
+              if (avatarCardType === "buy_now" && avatarCardItem) {
+                void buyNow(avatarCardItem);
+              } else {
+                handleBid();
+              }
+            }}
+            secondaryLabel={
+              avatarPresenting && !isHost && avatarCardType !== "buy_now" && auction.pinnedItemId
+                ? "Custom"
+                : undefined
+            }
+            onSecondary={() => setSheet("custom")}
           />
+            {avatarPresenting ? (
+              <LiveChatComposer
+                value={chatInput}
+                onChangeText={setChatInput}
+                onSend={submitChat}
+                speakerMuted={avatarVoiceOff}
+                onToggleSpeaker={() => setAvatarVoiceOff((v) => !v)}
+              />
+            ) : null}
 
             {auction.bidError ? (
               <Text accessibilityRole="alert" style={styles.bidBarError}>{auction.bidError}</Text>
@@ -657,6 +767,20 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
                 </Text>
               </Pressable>
             ) : null}
+        {isHost && !showEnded ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="AI Avatar host"
+            onPress={() => setAvatarPanelOpen((open) => !open)}
+            style={({ pressed }) => [styles.avatarButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.avatarButtonText}>
+              {avatarPresenting ? "🤖 Avatar controls" : "🤖 AI Avatar"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+            {!avatarPresenting ? (
             <LiveBidBar
               state={
                 !roleKnown
@@ -683,6 +807,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
               onBid={handleBid}
               onCustom={() => setSheet("custom")}
             />
+            ) : null}
           </View>
           </View>
         </View>
@@ -981,5 +1106,7 @@ const styles = themedStyles(() => StyleSheet.create({
     zIndex: 30,
   },
   currencyRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: -4 },
+  avatarButton: { alignSelf: "flex-start", minHeight: 40, justifyContent: "center", backgroundColor: colors.heartYellow, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, pointerEvents: "auto" } as never,
+  avatarButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "800" },
   pressed: { opacity: 0.72 },
 }));

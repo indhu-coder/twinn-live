@@ -1,90 +1,110 @@
-# ShopOn v1.0.20 — Live room overlay zones fixed (apply this one)
+# ShopOn v1.0.22 — AI Avatar sample-video layout (apply this one)
 
-Supersedes v1.0.19 and everything before. Apply only this zip over
-your current v1.0.19 tree.
+Supersedes v1.0.21 and everything before. Apply only this zip over
+your v1.0.19 tree (it includes the v1.0.20 overlay-zone fix and
+v1.0.21 AI Avatar Host), or over v1.0.20/v1.0.21 if you already
+applied those. Skip the v120 and v121 zips.
 
-## What changed in v1.0.20
-Your screenshot showed everything stacked mid-screen: the
-Product image / My camera panel sat on top of the welcome chat
-line, the Say something composer and the pinned Nike row, and the
-recorded-video banner was a huge full-width block pushing
-Go Live to the bottom edge. Root cause: the camera setup panel
-was positioned mid-stage (bottom:258) exactly where the bottom
-stack grows upward, and the "compact" video was still a
-full-width banner.
+## What changed: avatar room now matches your sample video
 
-Fixed with clean zones (seller setup + live + buyer, web + phone,
-dark + light):
-- **Header zone** (top): store, viewer pill, Giveaway — unchanged,
-  now with a dark top scrim so white text stays readable over
-  light product photos.
-- **Camera setup zone**: Product image / My camera toggle +
-  Allow camera & go live now sit compactly below the header at
-  the top of the stage, never over chat/composer/pinned. Help
-  text is one short line. During live only compact mic/camera
-  icons show, as before.
-- **Chat zone**: transparent, bottom-left, capped height (shorter
-  during seller setup), always above the composer — welcome line
-  inside it, never overlapping toggle/pinned/video.
-- **Pinned product row**: one clean row — thumbnail, UP NEXT /
-  LIVE ITEM, title, price, timer. No red pill over it.
-- **Recorded video**: compact row in the live room (small
-  thumbnail + "Watch product video · Recorded · YouTube").
-  Tap opens the player as a sheet above the bottom buttons;
-  Close video returns. It never pushes Go Live/Bid off-screen.
-- **Bottom action zone**: Go Live (seller setup) / Bid +
-  composer + heart (buyer) always visible at the bottom.
-- Footer **ShopOn v1.0.20**, versionCode/buildNumber 21.
-  No backend change, no migration, no new dependency, no new
-  Railway variable.
+Your reference: full-screen AI host, chat bubbles bottom-left,
+hearts floating up the right edge, white product card with
+Buy Now, "Say something..." with speaker + heart below. ShopOn
+version, with **your own photo** as the host:
 
-## Included from v1.0.19 / v1.0.18 / v1.0.17 / v1.0.16
-- Sticky yellow **Save listing** button + plain save reasons;
-  price accepts `₹13,995` / `13,995` / `Rs. 499`.
-- Recorded YouTube video per listing (editor link + preview).
-- Become a Seller (Account → Become a Seller, same login).
-- Login tabs **Log in | Sign up | Demo**; real Google login once
-  the client ID is added (setup below).
-- Upload-a-picture AI title/description/category + Retry;
-  product URL import fills title/description/category.
+- **Full-screen avatar stage**: your photo fills the portrait
+  stage (face-safe top crop), soft blurred backdrop + scrims,
+  gentle sway while speaking, small **AI Avatar · AI voice**
+  label at top, never covering your face.
+- **Chat bubbles** bottom-left above the product card: photo +
+  name + message, max 4 visible, new messages slide in. The
+  question the avatar is answering is highlighted
+  ("AI answering").
+- **Floating pink hearts** up the right edge when a buyer taps
+  the heart (respects reduced-motion setting).
+- **White product card** like the sample: thumbnail, title,
+  price, timer, shipping chip, and a real pink action button —
+  **Buy Now** on buy-now listings, **Bid** (+ Custom) on live
+  auctions. Wired to the real bid/buy flow, never a dead
+  button. Seller sees "Your listing", ended shows Sold/Ended.
+- **Caption above the product card** (not over the face);
+  composer below the card: **Say something... + speaker
+  toggle (mutes avatar voice, captions stay) + heart**.
+- Seller controls stay compact: small Stop on stage,
+  "Avatar controls" pill opens the panel; buyer view is clean
+  like the sample.
+- Everything from v1.0.21 still works: script generation,
+  Avatar answers chat (random questions, listing facts only,
+  honest unknown), consent tick, real camera, bidding/timer/
+  winner/next item. Non-avatar live room layout is unchanged.
+
+## Honest limits (free prototype, same as v1.0.21)
+
+- Animation is gentle sway + captions — **not lip-sync**, no
+  hand gestures, no mouth overlay on your photo. The sample's
+  lip-sync/gestures need a paid avatar provider later.
+- Voice is the **device text-to-speech voice, not your voice**
+  (no voice cloning). Web buyers hear it; phone (APK) buyers
+  see captions + animation until a speech library is added.
+- Footer **ShopOn v1.0.22**, versionCode/buildNumber 23.
+  No migration, no new dependency, no new Railway variable.
+
+## Included from earlier
+
+- v1.0.21 AI Avatar Host + avatar answers chat.
+- v1.0.20 live-room overlay zones.
+- v1.0.19 sticky **Save listing**, YouTube recorded video.
+- Become a Seller, login tabs + Google login, upload-picture
+  AI, product URL import title/description.
 
 ## Apply
+
 1. Unzip over `D:\Twinn.live\whatnot-commercial` (overwrite).
-2. No install step needed for v1.0.20. If you skipped v1.0.18's
-   install, run once in `mobile`: `npm install --legacy-peer-deps`
+2. No install needed. If you skipped v1.0.18's install, run
+   once in `mobile`: `npm install --legacy-peer-deps`
 3. `git status --short` from `D:\Twinn.live\whatnot-commercial`
-   must list exactly 9 modified files, no new files:
-   `APPLY-THIS-ONE.md`, `mobile/app.json`,
-   `mobile/src/components/LiveCamera.web.tsx`,
-   `mobile/src/components/LiveKitStage.native.tsx`,
-   `mobile/src/components/LiveRoomChrome.tsx`,
-   `mobile/src/components/WatchProductVideo.tsx`,
-   `mobile/src/screens/AccountScreen.tsx`,
-   `mobile/src/screens/LiveRoomScreen.native.tsx`,
-   `mobile/src/screens/LiveRoomScreen.web.tsx`
-   Stop and report if `.env`, dump or celerybeat files appear.
-4. Stage those named files only, commit
-   `"live room overlay zones v1.0.20"`, push. Railway redeploys
-   (frontend-only change; backend untouched).
+   (from your v1.0.19 tree, 16 files):
+   - Modified (12): `APPLY-THIS-ONE.md`,
+     `backend/app/auction/api.py`, `backend/app/shows.py`,
+     `mobile/app.json`,
+     `mobile/src/components/LiveCamera.web.tsx`,
+     `mobile/src/components/LiveKitStage.native.tsx`,
+     `mobile/src/components/LiveRoomChrome.tsx`,
+     `mobile/src/components/WatchProductVideo.tsx`,
+     `mobile/src/hooks/useAuctionSocket.ts`,
+     `mobile/src/screens/AccountScreen.tsx`,
+     `mobile/src/screens/LiveRoomScreen.native.tsx`,
+     `mobile/src/screens/LiveRoomScreen.web.tsx`
+   - New (4): `backend/app/avatar_host.py`,
+     `backend/tests/test_avatar_host.py`,
+     `mobile/src/avatarHost.ts`,
+     `mobile/src/components/AvatarHost.tsx`
+   If you already applied v1.0.21, expect only the frontend
+   files that changed again (APPLY-THIS-ONE.md, mobile/app.json,
+   AvatarHost.tsx, LiveRoomChrome.tsx, both LiveRoomScreens,
+   AccountScreen.tsx — 7 files).
+4. Stage the named files only (never `git add .`), commit
+   `"ai avatar sample layout v1.0.22"`, push. Railway
+   redeploys the backend automatically.
 
-## Google login setup (only if not done yet, free, one time)
-console.cloud.google.com → OAuth consent screen External, app
-"ShopOn", your Gmail as Test user → Credentials → OAuth client ID →
-**Web application**: origins `http://localhost:8081`,
-`https://twinn-live.netlify.app`; redirects those two plus
-trailing-slash variants. Client ID → Railway `GOOGLE_CLIENT_ID` and
-Expo/Netlify `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Never share the secret.
+## Two-window test (compare with your sample video)
 
-## Test in browser (exact retest)
-1. Hard-refresh (Ctrl+Shift+R), Account footer **ShopOn v1.0.20**.
-2. Seller: open your show (not live yet). Product image / My
-   camera panel is at the TOP below your store name; welcome chat
-   + Say something + pinned Nike row + compact Watch product
-   video row + red Go Live are separate rows at the bottom,
-   nothing overlapping. Screenshot this seller setup screen.
-3. Tap **Watch product video** row → player sheet opens above
-   Go Live → Close video returns to the compact row.
-4. Buyer window (second/incognito): join the show, screenshot
-   buyer view — chat/composer/pinned/video/Bid in clean rows.
-5. Then rebuild the APK once (EAS preview) and test camera both
-   roles + footer v1.0.20 on the phone.
+Browser seller window + buyer window (incognito), hard-refresh
+Ctrl+Shift+R, footer **ShopOn v1.0.22**:
+
+1. Seller: open your show → **AI Avatar** → photo + consent →
+   **Generate script** → **Present product**.
+2. Buyer: your photo fills the screen like the sample, caption
+   above the white product card, chat bubbles bottom-left.
+   Tap the heart — pink hearts float up the right edge. Tap
+   the speaker to mute the avatar voice; captions stay.
+3. Buyer: tap **Bid** (auction) or **Buy Now** (buy-now
+   listing) on the white card — it must really bid/buy.
+4. Seller: turn **Avatar answers chat** ON. Buyer asks
+   "What is the price?" — that bubble highlights, avatar reads
+   and answers it.
+5. **Screenshot the buyer avatar view** and send it — that is
+   the proof against your sample. Seller screenshot too if
+   controls cover anything.
+
+Then APK once this is verified in browser.
