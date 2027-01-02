@@ -22,6 +22,43 @@ import time
 import httpx
 
 VOICE_LANGS = ("en-IN", "hi-IN", "ta-IN", "ml-IN", "te-IN")
+AVATAR_IDS = ("maya", "arjun", "zoya")
+AVATAR_PROVIDERS = ("heygen", "did", "anam", "tavus")
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def clean_avatar_config(value) -> dict | None:
+    """Validate a seller-created avatar config (colors + hair style).
+    Returns None for anything malformed; never trusts raw input."""
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for key in ("skin", "skin_shade", "hair", "outfit", "accent", "lip"):
+        color = value.get(key)
+        if isinstance(color, str) and _HEX.match(color.strip()):
+            out[key] = color.strip().lower()
+    if len(out) < 3:
+        return None
+    style = value.get("hair_style")
+    out["hair_style"] = style if style in ("long", "short", "bun") else "long"
+    out["beard"] = value.get("beard") is True
+    return out
+
+
+def avatar_provider_status() -> dict:
+    """Realistic lip-sync provider hook (later stage). No provider
+    call is made; connected only when env names a known provider
+    AND its key env is present in the backend (never in the app)."""
+    provider = os.getenv("AVATAR_PROVIDER", "none").strip().lower()
+    if provider not in AVATAR_PROVIDERS:
+        return {"provider": "none", "connected": False}
+    key_env = {
+        "heygen": "HEYGEN_API_KEY",
+        "did": "DID_API_KEY",
+        "anam": "ANAM_API_KEY",
+        "tavus": "TAVUS_API_KEY",
+    }[provider]
+    return {"provider": provider, "connected": bool(os.getenv(key_env, "").strip())}
 AVATAR_STATE_TTL_SECONDS = 6 * 60 * 60
 
 
@@ -172,11 +209,16 @@ async def generate_avatar_script(item: dict, voice_lang: str = "en-IN") -> dict:
 def build_present_event(
     *, show_id: str, photo_url: str, script: str, voice_lang: str,
     item_id: str | None, seller_name: str = "",
+    avatar_id: str = "maya", avatar_name: str = "",
+    avatar_config: dict | None = None,
 ) -> dict:
     return {
         "type": "AVATAR_PRESENT",
         "show_id": show_id,
         "photo_url": photo_url,
+        "avatar_id": avatar_id if avatar_id in AVATAR_IDS else "maya",
+        "avatar_name": _clean(avatar_name, 30),
+        "avatar_config": clean_avatar_config(avatar_config),
         "script": _clean(script, 700),
         "voice_lang": voice_lang if voice_lang in VOICE_LANGS else "en-IN",
         "item_id": item_id,

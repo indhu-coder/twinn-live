@@ -37,7 +37,10 @@ from app.listing_suggest import (
 from app.listing_import import import_from_url
 from app.avatar_host import (
     AVATAR_ANSWER_COOLDOWN_SECONDS,
+    AVATAR_IDS,
     VOICE_LANGS,
+    avatar_provider_status,
+    clean_avatar_config,
     avatar_cooldown_key,
     broadcast_avatar_answer,
     build_present_event,
@@ -1656,6 +1659,57 @@ class AvatarScriptRequest(BaseModel):
     voice_lang: str = Field(default="en-IN", max_length=10)
 
 
+@router.get("/avatar-provider")
+async def avatar_provider(
+    user: dict = Depends(get_authenticated_user),
+) -> dict:
+    """Realistic lip-sync provider status (hook for later stage)."""
+    return avatar_provider_status()
+
+
+class AvatarConfigRequest(BaseModel):
+    avatar_id: str = Field(default="maya", max_length=20)
+    avatar_name: str = Field(default="", max_length=30)
+    avatar_config: dict | None = None
+
+
+@router.get("/avatar-config")
+async def get_avatar_config(
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    seller_user = await db.get(User, _authenticated_user_id(user))
+    saved = None
+    if seller_user and seller_user.avatar_config:
+        try:
+            saved = json.loads(seller_user.avatar_config)
+        except (ValueError, TypeError):
+            saved = None
+    return {"saved": saved if isinstance(saved, dict) else None}
+
+
+@router.post("/avatar-config")
+async def save_avatar_config(
+    body: AvatarConfigRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Save the seller-created avatar character config (from their
+    photo; the photo itself is not shown on stage)."""
+    seller_user = await db.get(User, _authenticated_user_id(user))
+    if seller_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    config = clean_avatar_config(body.avatar_config)
+    saved = {
+        "avatar_id": body.avatar_id if body.avatar_id in AVATAR_IDS else "maya",
+        "avatar_name": body.avatar_name.strip()[:30],
+        "avatar_config": config,
+    }
+    seller_user.avatar_config = json.dumps(saved)
+    await db.commit()
+    return {"saved": saved}
+
+
 @router.post("/avatar-script")
 async def avatar_script(
     body: AvatarScriptRequest,
@@ -1714,6 +1768,9 @@ class AvatarPresentRequest(BaseModel):
     # Consent is enforced server-side too: the photo presented must
     # be the seller's own profile photo, confirmed in the UI.
     consent_own_photo: bool = False
+    avatar_id: str = Field(default="maya", max_length=20)
+    avatar_name: str = Field(default="", max_length=30)
+    avatar_config: dict | None = None
 
 
 @router.post("/{show_id}/avatar-present")
@@ -1730,18 +1787,19 @@ async def avatar_present(
     show = await _owned_show(db, show_id, seller_id)
     if show.status in (ShowStatus.ENDED, ShowStatus.CANCELLED):
         raise HTTPException(status_code=409, detail="This show has ended")
-    if not body.consent_own_photo:
-        raise HTTPException(
-            status_code=422,
-            detail="Confirm this is your photo / you have rights to use it",
-        )
     seller_user = await db.get(User, seller_id)
-    photo_url = (seller_user.avatar_url or "").strip() if seller_user else ""
-    if not photo_url:
-        raise HTTPException(
-            status_code=422,
-            detail="Add your profile photo first — the AI Avatar presents with your photo",
-        )
+    # Avatar character hosts the show; the seller photo (if any was
+    # used to create the avatar) is never shown on stage.
+    photo_url = ""
+    avatar_id = body.avatar_id if body.avatar_id in AVATAR_IDS else "maya"
+    avatar_config = clean_avatar_config(body.avatar_config)
+    if avatar_config is None and seller_user and seller_user.avatar_config:
+        try:
+            saved = json.loads(seller_user.avatar_config)
+            if isinstance(saved, dict):
+                avatar_config = clean_avatar_config(saved.get("avatar_config"))
+        except (ValueError, TypeError):
+            avatar_config = None
     item_id = None
     if body.item_id:
         try:
@@ -1765,6 +1823,9 @@ async def avatar_present(
         seller_name=safe_winner_name(
             seller_user.display_name, seller_user.email
         ) if seller_user else "",
+        avatar_id=avatar_id,
+        avatar_name=body.avatar_name,
+        avatar_config=avatar_config,
     )
     engine = request.app.state.auction_engine
     await store_and_broadcast_present(

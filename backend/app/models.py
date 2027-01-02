@@ -136,6 +136,9 @@ class User(Base):
     notification_prefs: Mapped[str | None] = mapped_column(Text, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    # JSON config of the seller-created AI avatar character
+    # (colors/hair style/name from their photo; photo not shown).
+    avatar_config: Mapped[str | None] = mapped_column(Text, nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     notify_email_live: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=true()

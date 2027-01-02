@@ -598,6 +598,9 @@ export function useAuctionSocket(
           voiceLang: typeof message.voice_lang === "string" ? message.voice_lang : "en-IN",
           itemId: typeof message.item_id === "string" ? message.item_id : null,
           sellerName: typeof message.seller_name === "string" ? message.seller_name : "",
+          avatarId: (["maya", "arjun", "zoya"].includes(String(message.avatar_id)) ? message.avatar_id : "maya") as AvatarPresent["avatarId"],
+          avatarName: typeof message.avatar_name === "string" ? message.avatar_name : "",
+          avatarConfig: (message.avatar_config && typeof message.avatar_config === "object" ? message.avatar_config : null) as AvatarPresent["avatarConfig"],
           startedAt: typeof message.started_at === "number" ? message.started_at : Date.now(),
         });
         setAvatarAnswer(null);

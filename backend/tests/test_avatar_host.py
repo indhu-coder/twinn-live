@@ -23,10 +23,14 @@ from app.memory_redis import MemoryRedis
 from app.models import AuctionItem, Base, SellerProfile, Show, User
 from app.shows import (
     AvatarAnswerRequest,
+    AvatarConfigRequest,
     AvatarPresentRequest,
     AvatarScriptRequest,
     avatar_answer,
     avatar_present,
+    avatar_provider,
+    get_avatar_config,
+    save_avatar_config,
     avatar_script,
     avatar_stop,
 )
@@ -198,24 +202,36 @@ async def test_present_answer_stop_flow(session_factory, monkeypatch):
             user=user, db=db,
         )
         assert script["source"] == "template"
-        # Consent required.
-        with pytest.raises(HTTPException) as exc:
-            await avatar_present(
-                str(show_id),
-                AvatarPresentRequest(script=script["script"]),
-                _request(redis), user=user, db=db,
-            )
-        assert exc.value.status_code == 422
+        # Avatar created from photo: config saved per seller.
+        config = {
+            "skin": "#c68863", "skin_shade": "#a96f4f", "hair": "#241612",
+            "outfit": "#e91e63", "accent": "#ffd400", "lip": "#b23a48",
+            "hair_style": "long", "beard": False,
+        }
+        saved = await save_avatar_config(
+            AvatarConfigRequest(
+                avatar_id="maya", avatar_name="Maya", avatar_config=config,
+            ),
+            user=user, db=db,
+        )
+        assert saved["saved"]["avatar_config"]["hair"] == "#241612"
+        loaded = await get_avatar_config(user=user, db=db)
+        assert loaded["saved"]["avatar_name"] == "Maya"
+        assert (await avatar_provider(user=user))["connected"] is False
+        # Character hosts: no photo shown, no consent gate.
         present = await avatar_present(
             str(show_id),
             AvatarPresentRequest(
                 script=script["script"], item_id=str(item_id),
-                consent_own_photo=True,
+                avatar_id="maya", avatar_name="Maya",
+                avatar_config=config,
             ),
             _request(redis), user=user, db=db,
         )
         assert present["presenting"] is True
-        assert present["photo_url"] == "/uploads/avatars/me.jpg"
+        assert present["photo_url"] == ""
+        assert present["avatar_id"] == "maya"
+        assert present["avatar_config"]["outfit"] == "#e91e63"
         state = await read_present_state(redis, str(show_id))
         assert state["script"] == script["script"]
         # Toggle off = no answers.
@@ -274,17 +290,21 @@ async def test_present_answer_stop_flow(session_factory, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_present_requires_photo(session_factory):
+async def test_present_avatar_character_without_photo(session_factory):
+    """Avatar character hosts without any seller photo; malformed
+    config is cleaned to None, unknown avatar falls back to maya."""
     seller_id, show_id, _ = await _show(session_factory, photo=None)
     async with session_factory() as db:
-        with pytest.raises(HTTPException) as exc:
-            await avatar_present(
-                str(show_id),
-                AvatarPresentRequest(
-                    script="Hello buyers, bid now please!",
-                    consent_own_photo=True,
-                ),
-                _request(MemoryRedis()), user={"sub": str(seller_id)}, db=db,
-            )
-        assert exc.value.status_code == 422
-        assert "profile photo" in exc.value.detail
+        present = await avatar_present(
+            str(show_id),
+            AvatarPresentRequest(
+                script="Hello buyers, bid now please!",
+                avatar_id="unknown", avatar_name="Maya",
+                avatar_config={"skin": "red", "hair_style": "mohawk"},
+            ),
+            _request(MemoryRedis()), user={"sub": str(seller_id)}, db=db,
+        )
+        assert present["presenting"] is True
+        assert present["avatar_id"] == "maya"
+        assert present["avatar_config"] is None
+        assert present["photo_url"] == ""

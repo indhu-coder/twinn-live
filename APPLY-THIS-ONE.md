@@ -1,61 +1,65 @@
-# ShopOn v1.0.22 — AI Avatar sample-video layout (apply this one)
+# ShopOn v1.0.23 — Create your avatar from your photo (apply this one)
 
-Supersedes v1.0.21 and everything before. Apply only this zip over
-your v1.0.19 tree (it includes the v1.0.20 overlay-zone fix and
-v1.0.21 AI Avatar Host), or over v1.0.20/v1.0.21 if you already
-applied those. Skip the v120 and v121 zips.
+Supersedes v1.0.22 and everything before. Apply only this zip over
+your v1.0.19 tree (includes v1.0.20 overlay fix, v1.0.21 avatar
+host + answers chat, v1.0.22 sample layout), or over
+v1.0.20/v1.0.21/v1.0.22. Skip the v120, v121 and v122 zips.
 
-## What changed: avatar room now matches your sample video
+## What changed: upload photo → avatar character hosts live
 
-Your reference: full-screen AI host, chat bubbles bottom-left,
-hearts floating up the right edge, white product card with
-Buy Now, "Say something..." with speaker + heart below. ShopOn
-version, with **your own photo** as the host:
+Not your photo with voice, and not only a generic avatar:
 
-- **Full-screen avatar stage**: your photo fills the portrait
-  stage (face-safe top crop), soft blurred backdrop + scrims,
-  gentle sway while speaking, small **AI Avatar · AI voice**
-  label at top, never covering your face.
-- **Chat bubbles** bottom-left above the product card: photo +
-  name + message, max 4 visible, new messages slide in. The
-  question the avatar is answering is highlighted
-  ("AI answering").
-- **Floating pink hearts** up the right edge when a buyer taps
-  the heart (respects reduced-motion setting).
-- **White product card** like the sample: thumbnail, title,
-  price, timer, shipping chip, and a real pink action button —
-  **Buy Now** on buy-now listings, **Bid** (+ Custom) on live
-  auctions. Wired to the real bid/buy flow, never a dead
-  button. Seller sees "Your listing", ended shows Sold/Ended.
-- **Caption above the product card** (not over the face);
-  composer below the card: **Say something... + speaker
-  toggle (mutes avatar voice, captions stay) + heart**.
-- Seller controls stay compact: small Stop on stage,
-  "Avatar controls" pill opens the panel; buyer view is clean
-  like the sample.
-- Everything from v1.0.21 still works: script generation,
-  Avatar answers chat (random questions, listing facts only,
-  honest unknown), consent tick, real camera, bidding/timer/
-  winner/next item. Non-avatar live room layout is unchanged.
+- **Create my avatar**: AI Avatar panel → tick consent → **📸
+  Upload photo → Create my avatar**. ShopOn reads your photo's
+  hair, skin-tone and outfit colours in the browser and creates
+  a stylized animated avatar character from them. Your photo
+  itself is **not shown on stage** — the avatar hosts.
+- **Adjust before saving**: hair style (long/short/bun), skin
+  tone, hair colour, outfit colour, avatar name. **▶ Test
+  speaking** preview, then **Save my avatar** (saved to your
+  seller account; buyers get the same avatar config).
+- **Preset avatars** if you don't upload: Maya (pink blazer),
+  Arjun (black & yellow), Zoya (yellow top).
+- **Avatar visibly speaks** like your sample flow: mouth viseme
+  shapes (open/round/wide/teeth/closed) synced to the AI voice
+  for the script AND chat answers, blinking eyes, eyebrows,
+  head nod/tilt, idle breathing, headset mic, gestures — wave
+  when presenting starts, point to product while pitching,
+  thumbs-up when answering chat. Mute closes the mouth;
+  captions stay.
+- Chat bubbles, floating hearts, white product card with real
+  Buy Now/Bid, captions above card — sample layout preserved.
+- Footer **ShopOn v1.0.23**, versionCode/buildNumber 24.
+  Migration `0013_avatar_config` auto-runs on Railway (saves
+  your avatar config). No install, no new Railway variable.
 
-## Honest limits (free prototype, same as v1.0.21)
+## Honest limits
 
-- Animation is gentle sway + captions — **not lip-sync**, no
-  hand gestures, no mouth overlay on your photo. The sample's
-  lip-sync/gestures need a paid avatar provider later.
-- Voice is the **device text-to-speech voice, not your voice**
-  (no voice cloning). Web buyers hear it; phone (APK) buyers
-  see captions + animation until a speech library is added.
-- Footer **ShopOn v1.0.22**, versionCode/buildNumber 23.
-  No migration, no new dependency, no new Railway variable.
+- Stylized animated avatar created from your photo's colours —
+  **not a photoreal clone** of you, no gestures like the
+  sample's real person. Voice is device text-to-speech
+  ("AI voice"), not your voice. Web buyers hear voice; phone
+  (APK) buyers see the speaking avatar + captions.
+- Panel shows: "Realistic lip-sync provider: not connected
+  (animated avatar active)".
+- **Later realistic stage (provider-ready hook built in)**:
+  backend env `AVATAR_PROVIDER=heygen|did|anam|tavus` plus that
+  provider's key in Railway only (`HEYGEN_API_KEY` /
+  `DID_API_KEY` / `ANAM_API_KEY` / `TAVUS_API_KEY`) — never in
+  chat or the app. Researched approx pricing (check current):
+  HeyGen free ~3 watermarked 1-minute videos/month, paid from
+  ~$29/month; D-ID trial credits then paid; Anam free minutes
+  then paid; Tavus paid. Open-source SadTalker/MuseTalk need a
+  GPU (3–8 GB VRAM) and cannot run on Railway free. No provider
+  is called until you choose and add a key.
 
 ## Included from earlier
 
-- v1.0.21 AI Avatar Host + avatar answers chat.
-- v1.0.20 live-room overlay zones.
-- v1.0.19 sticky **Save listing**, YouTube recorded video.
-- Become a Seller, login tabs + Google login, upload-picture
-  AI, product URL import title/description.
+- v1.0.22 sample-video avatar layout; v1.0.21 avatar script +
+  answers chat (random questions, listing facts only); v1.0.20
+  overlay zones; v1.0.19 sticky **Save listing**, YouTube video;
+  Become a Seller, login tabs + Google login, upload-picture
+  AI, product URL import.
 
 ## Apply
 
@@ -63,10 +67,10 @@ version, with **your own photo** as the host:
 2. No install needed. If you skipped v1.0.18's install, run
    once in `mobile`: `npm install --legacy-peer-deps`
 3. `git status --short` from `D:\Twinn.live\whatnot-commercial`
-   (from your v1.0.19 tree, 16 files):
-   - Modified (12): `APPLY-THIS-ONE.md`,
-     `backend/app/auction/api.py`, `backend/app/shows.py`,
-     `mobile/app.json`,
+   (from your v1.0.19 tree, 18 files):
+   - Modified (13): `APPLY-THIS-ONE.md`,
+     `backend/app/auction/api.py`, `backend/app/models.py`,
+     `backend/app/shows.py`, `mobile/app.json`,
      `mobile/src/components/LiveCamera.web.tsx`,
      `mobile/src/components/LiveKitStage.native.tsx`,
      `mobile/src/components/LiveRoomChrome.tsx`,
@@ -75,36 +79,36 @@ version, with **your own photo** as the host:
      `mobile/src/screens/AccountScreen.tsx`,
      `mobile/src/screens/LiveRoomScreen.native.tsx`,
      `mobile/src/screens/LiveRoomScreen.web.tsx`
-   - New (4): `backend/app/avatar_host.py`,
-     `backend/tests/test_avatar_host.py`,
-     `mobile/src/avatarHost.ts`,
+   - New (5): `backend/alembic/versions/0013_avatar_config.py`,
+     `backend/app/avatar_host.py`,
+     `backend/tests/test_avatar_host.py`, `mobile/src/avatarHost.ts`,
      `mobile/src/components/AvatarHost.tsx`
-   If you already applied v1.0.21, expect only the frontend
-   files that changed again (APPLY-THIS-ONE.md, mobile/app.json,
-   AvatarHost.tsx, LiveRoomChrome.tsx, both LiveRoomScreens,
-   AccountScreen.tsx — 7 files).
+   If you already applied v1.0.22, expect only the files that
+   changed again (APPLY-THIS-ONE.md, backend models/shows/
+   avatar_host/tests, migration 0013, mobile app.json,
+   avatarHost.ts, AvatarHost.tsx, useAuctionSocket.ts,
+   AccountScreen.tsx).
 4. Stage the named files only (never `git add .`), commit
-   `"ai avatar sample layout v1.0.22"`, push. Railway
-   redeploys the backend automatically.
+   `"create avatar from photo speaking v1.0.23"`, push. Railway
+   redeploys and runs migration 0013 automatically.
 
 ## Two-window test (compare with your sample video)
 
 Browser seller window + buyer window (incognito), hard-refresh
-Ctrl+Shift+R, footer **ShopOn v1.0.22**:
+Ctrl+Shift+R, footer **ShopOn v1.0.23**:
 
-1. Seller: open your show → **AI Avatar** → photo + consent →
-   **Generate script** → **Present product**.
-2. Buyer: your photo fills the screen like the sample, caption
-   above the white product card, chat bubbles bottom-left.
-   Tap the heart — pink hearts float up the right edge. Tap
-   the speaker to mute the avatar voice; captions stay.
-3. Buyer: tap **Bid** (auction) or **Buy Now** (buy-now
-   listing) on the white card — it must really bid/buy.
-4. Seller: turn **Avatar answers chat** ON. Buyer asks
-   "What is the price?" — that bubble highlights, avatar reads
-   and answers it.
-5. **Screenshot the buyer avatar view** and send it — that is
-   the proof against your sample. Seller screenshot too if
-   controls cover anything.
+1. Seller: open your show → **AI Avatar** → tick consent →
+   **Upload photo → Create my avatar** with a clear front-facing
+   photo. Avatar appears with your hair/skin/outfit colours.
+   Adjust hair style/colours if needed → **▶ Test speaking**
+   (mouth must visibly move, wave gesture) → **Save my avatar**.
+2. **Generate script** → **Present product**. Buyer: your avatar
+   fills the screen speaking (mouth moving), caption above the
+   white product card, chat bubbles bottom-left, hearts float.
+3. Seller: **Avatar answers chat** ON. Buyer asks "What is the
+   price?" — avatar reads and answers, thumbs-up, mouth moving.
+4. **Send a short screen recording or screenshots** of the buyer
+   avatar speaking + your created avatar preview — that is the
+   proof against your sample.
 
 Then APK once this is verified in browser.
