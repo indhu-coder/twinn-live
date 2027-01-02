@@ -37,10 +37,18 @@ from app.listing_suggest import (
 from app.listing_import import import_from_url
 from app.avatar_host import (
     AVATAR_ANSWER_COOLDOWN_SECONDS,
-    AVATAR_IDS,
     VOICE_LANGS,
+    AnamError,
+    _price_label,
+    anam_api_key,
+    anam_create_avatar,
+    anam_list_avatars,
+    anam_list_voices,
+    anam_session_token,
     avatar_provider_status,
-    clean_avatar_config,
+    claim_anam_slot,
+    clean_anam_config,
+    clean_spoken_script,
     avatar_cooldown_key,
     broadcast_avatar_answer,
     build_present_event,
@@ -48,7 +56,9 @@ from app.avatar_host import (
     generate_avatar_answer,
     generate_avatar_script,
     question_eligibility,
+    read_last_answer,
     read_present_state,
+    release_anam_slot,
     store_and_broadcast_present,
 )
 from app.notifications import enqueue_live_notifications
@@ -1663,14 +1673,28 @@ class AvatarScriptRequest(BaseModel):
 async def avatar_provider(
     user: dict = Depends(get_authenticated_user),
 ) -> dict:
-    """Realistic lip-sync provider status (hook for later stage)."""
+    """Real avatar (Anam) status: setup-pending until the seller
+    adds ANAM_API_KEY in Railway. No cartoon substitute."""
     return avatar_provider_status()
 
 
 class AvatarConfigRequest(BaseModel):
-    avatar_id: str = Field(default="maya", max_length=20)
-    avatar_name: str = Field(default="", max_length=30)
-    avatar_config: dict | None = None
+    anam_avatar_id: str = Field(default="", max_length=64)
+    anam_voice_id: str = Field(default="", max_length=64)
+    anam_persona_id: str = Field(default="", max_length=64)
+    avatar_name: str = Field(default="", max_length=50)
+    avatar_image_url: str = Field(default="", max_length=1000)
+
+
+def _saved_anam_config(seller_user) -> dict:
+    if seller_user and seller_user.avatar_config:
+        try:
+            saved = json.loads(seller_user.avatar_config)
+        except (ValueError, TypeError):
+            saved = None
+        if isinstance(saved, dict):
+            return clean_anam_config(saved)
+    return clean_anam_config(None)
 
 
 @router.get("/avatar-config")
@@ -1679,13 +1703,10 @@ async def get_avatar_config(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     seller_user = await db.get(User, _authenticated_user_id(user))
-    saved = None
-    if seller_user and seller_user.avatar_config:
-        try:
-            saved = json.loads(seller_user.avatar_config)
-        except (ValueError, TypeError):
-            saved = None
-    return {"saved": saved if isinstance(saved, dict) else None}
+    return {
+        "saved": _saved_anam_config(seller_user),
+        "provider": avatar_provider_status(),
+    }
 
 
 @router.post("/avatar-config")
@@ -1694,20 +1715,198 @@ async def save_avatar_config(
     user: dict = Depends(get_authenticated_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Save the seller-created avatar character config (from their
-    photo; the photo itself is not shown on stage)."""
-    seller_user = await db.get(User, _authenticated_user_id(user))
+    """Save the seller's Anam avatar/voice/persona ids (JSON in
+    the existing avatar_config column; no migration needed)."""
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    seller_user = await db.get(User, seller_id)
     if seller_user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    config = clean_avatar_config(body.avatar_config)
-    saved = {
-        "avatar_id": body.avatar_id if body.avatar_id in AVATAR_IDS else "maya",
-        "avatar_name": body.avatar_name.strip()[:30],
-        "avatar_config": config,
-    }
+    saved = clean_anam_config(body.model_dump())
     seller_user.avatar_config = json.dumps(saved)
     await db.commit()
     return {"saved": saved}
+
+
+def _anam_http(exc: AnamError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.detail)
+
+
+@router.get("/avatar/anam-avatars")
+async def anam_avatars(
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Stock REAL avatars from Anam (seller picks one)."""
+    await _seller_profile_or_403(db, _authenticated_user_id(user))
+    try:
+        return {"avatars": await anam_list_avatars()}
+    except AnamError as exc:
+        raise _anam_http(exc)
+
+
+@router.get("/avatar/anam-voices")
+async def anam_voices(
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await _seller_profile_or_403(db, _authenticated_user_id(user))
+    try:
+        return {"voices": await anam_list_voices()}
+    except AnamError as exc:
+        raise _anam_http(exc)
+
+
+class AnamCreateAvatarRequest(BaseModel):
+    display_name: str = Field(min_length=3, max_length=50)
+    image_base64: str = Field(min_length=100, max_length=7_000_000)
+    mime: str = Field(default="image/jpeg", max_length=30)
+    consent_own_photo: bool = False
+
+
+@router.post("/avatar/anam-create")
+async def anam_create(
+    body: AnamCreateAvatarRequest,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Create the seller's photoreal avatar from their own photo
+    via Anam POST /v1/avatars; saves the returned avatar id."""
+    seller_id = _authenticated_user_id(user)
+    await _seller_profile_or_403(db, seller_id)
+    if not body.consent_own_photo:
+        raise HTTPException(
+            status_code=422,
+            detail="Tick consent first: this is my photo / I have "
+            "rights to use it.",
+        )
+    if body.mime not in ("image/jpeg", "image/png", "image/webp"):
+        raise HTTPException(
+            status_code=422, detail="Photo must be JPG, PNG or WebP."
+        )
+    raw = body.image_base64.split(",", 1)[-1]
+    try:
+        image_bytes = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(
+            status_code=422, detail="That photo could not be read."
+        )
+    if len(image_bytes) > 4_500_000:
+        raise HTTPException(
+            status_code=422,
+            detail="Photo is over Anam's 4.5 MB limit — use a "
+            "smaller JPG/PNG/WebP.",
+        )
+    try:
+        avatar = await anam_create_avatar(
+            body.display_name.strip(), image_bytes, body.mime
+        )
+    except AnamError as exc:
+        raise _anam_http(exc)
+    seller_user = await db.get(User, seller_id)
+    saved = _saved_anam_config(seller_user)
+    saved.update({
+        "anam_avatar_id": avatar["id"],
+        "avatar_name": body.display_name.strip()[:50],
+        "avatar_image_url": avatar.get("image_url") or "",
+    })
+    if seller_user is not None:
+        seller_user.avatar_config = json.dumps(
+            clean_anam_config(saved)
+        )
+        await db.commit()
+    return {"avatar": avatar, "saved": clean_anam_config(saved)}
+
+
+class AnamSessionRequest(BaseModel):
+    show_id: str | None = Field(default=None, max_length=80)
+    # preview = seller testing their own avatar;
+    # view = a viewer watching the presenting avatar.
+    purpose: str = Field(default="view", max_length=10)
+
+
+@router.post("/avatar/anam-session")
+async def anam_session(
+    body: AnamSessionRequest,
+    request: Request,
+    user: dict = Depends(get_authenticated_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Mint a short-lived Anam session token server-side.
+
+    ANAM_API_KEY never leaves the backend. A viewer token is only
+    minted while the avatar is actually presenting in that show,
+    and a Redis slot claim enforces the plan concurrency (Free:
+    1 session at a time) so minutes are not burned in parallel.
+    """
+    user_id = str(_authenticated_user_id(user))
+    redis = request.app.state.redis
+    if body.purpose == "preview":
+        seller_id = _authenticated_user_id(user)
+        await _seller_profile_or_403(db, seller_id)
+        seller_user = await db.get(User, seller_id)
+        saved = _saved_anam_config(seller_user)
+        scope = f"preview:{user_id}"
+        name = saved["avatar_name"]
+    else:
+        if not body.show_id:
+            raise HTTPException(
+                status_code=422, detail="show_id is required."
+            )
+        present = await read_present_state(redis, body.show_id)
+        if present is None:
+            raise HTTPException(
+                status_code=409,
+                detail="The AI avatar is not presenting right now.",
+            )
+        saved = clean_anam_config({
+            "anam_avatar_id": present.get("anam_avatar_id"),
+            "anam_voice_id": present.get("anam_voice_id"),
+            "anam_persona_id": present.get("anam_persona_id"),
+            "avatar_name": present.get("avatar_name"),
+            "avatar_image_url": present.get("avatar_image_url"),
+        })
+        scope = f"show:{body.show_id}"
+        name = present.get("avatar_name") or ""
+    slot = await claim_anam_slot(redis, scope, user_id)
+    if slot is None:
+        raise HTTPException(
+            status_code=409,
+            detail="The real avatar is already streaming to "
+            "another viewer (Anam Free allows 1 session at a "
+            "time). Captions continue here; try again in a "
+            "moment.",
+        )
+    try:
+        result = await anam_session_token(saved, name)
+    except AnamError as exc:
+        await release_anam_slot(redis, scope, user_id)
+        raise _anam_http(exc)
+    return {**result, "scope": scope}
+
+
+class AnamReleaseRequest(BaseModel):
+    scope: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/avatar/anam-session/release")
+async def anam_session_release(
+    body: AnamReleaseRequest,
+    request: Request,
+    user: dict = Depends(get_authenticated_user),
+) -> dict:
+    """Free the concurrency slot when a viewer stops streaming."""
+    user_id = str(_authenticated_user_id(user))
+    scope = body.scope.strip()
+    # Only own preview scope, or a show scope, may be released;
+    # release_anam_slot only deletes slots held by this user.
+    if not (scope.startswith("show:")
+            or scope == f"preview:{user_id}"):
+        raise HTTPException(status_code=422, detail="Bad scope.")
+    await release_anam_slot(
+        request.app.state.redis, scope, user_id
+    )
+    return {"released": True}
 
 
 @router.post("/avatar-script")
@@ -1765,12 +1964,7 @@ class AvatarPresentRequest(BaseModel):
     script: str = Field(min_length=1, max_length=700)
     voice_lang: str = Field(default="en-IN", max_length=10)
     item_id: str | None = Field(default=None, max_length=80)
-    # Consent is enforced server-side too: the photo presented must
-    # be the seller's own profile photo, confirmed in the UI.
-    consent_own_photo: bool = False
-    avatar_id: str = Field(default="maya", max_length=20)
-    avatar_name: str = Field(default="", max_length=30)
-    avatar_config: dict | None = None
+    avatar_name: str = Field(default="", max_length=50)
 
 
 @router.post("/{show_id}/avatar-present")
@@ -1781,52 +1975,54 @@ async def avatar_present(
     user: dict = Depends(get_authenticated_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Broadcast AI Avatar presenting; buyers render + speak locally."""
+    """Broadcast REAL Anam avatar presenting; each viewer streams
+    their own Anam session and speaks this script in sync."""
     seller_id = _authenticated_user_id(user)
     await _seller_profile_or_403(db, seller_id)
     show = await _owned_show(db, show_id, seller_id)
     if show.status in (ShowStatus.ENDED, ShowStatus.CANCELLED):
         raise HTTPException(status_code=409, detail="This show has ended")
+    if not anam_api_key():
+        raise HTTPException(
+            status_code=409,
+            detail="Real avatar setup pending: add ANAM_API_KEY "
+            "in Railway (backend only), then present again. "
+            "No cartoon substitute is shown.",
+        )
     seller_user = await db.get(User, seller_id)
-    # Avatar character hosts the show; the seller photo (if any was
-    # used to create the avatar) is never shown on stage.
-    photo_url = ""
-    avatar_id = body.avatar_id if body.avatar_id in AVATAR_IDS else "maya"
-    avatar_config = clean_avatar_config(body.avatar_config)
-    if avatar_config is None and seller_user and seller_user.avatar_config:
-        try:
-            saved = json.loads(seller_user.avatar_config)
-            if isinstance(saved, dict):
-                avatar_config = clean_avatar_config(saved.get("avatar_config"))
-        except (ValueError, TypeError):
-            avatar_config = None
-    item_id = None
+    saved = _saved_anam_config(seller_user)
+    item = None
     if body.item_id:
         try:
             item_uuid = uuid.UUID(body.item_id)
         except ValueError:
             item_uuid = None
         if item_uuid is not None:
-            found = await db.scalar(
-                select(AuctionItem.id).where(
+            item = await db.scalar(
+                select(AuctionItem).where(
                     AuctionItem.id == item_uuid,
                     AuctionItem.show_id == show.id,
                 )
             )
-            item_id = str(found) if found else None
     event = build_present_event(
         show_id=str(show.id),
-        photo_url=photo_url,
         script=body.script,
         voice_lang=body.voice_lang,
-        item_id=item_id,
+        item_id=str(item.id) if item else None,
         seller_name=safe_winner_name(
             seller_user.display_name, seller_user.email
         ) if seller_user else "",
-        avatar_id=avatar_id,
-        avatar_name=body.avatar_name,
-        avatar_config=avatar_config,
+        avatar_name=body.avatar_name or saved["avatar_name"],
+        anam_config=saved,
+        title=item.title if item else "",
+        price_label=_price_label(
+            str(item.starting_price), show.currency
+        ) if item else "",
     )
+    if not event["script"]:
+        raise HTTPException(
+            status_code=422, detail="Generate or type the script first."
+        )
     engine = request.app.state.auction_engine
     await store_and_broadcast_present(
         request.app.state.redis, engine._channel(str(show.id)), event
@@ -1920,7 +2116,6 @@ async def avatar_answer(
     event = {
         "type": "AVATAR_ANSWER",
         "show_id": str(show.id),
-        "photo_url": present.get("photo_url"),
         "seller_name": present.get("seller_name") or "",
         "asker_name": asker,
         "question": body.question.strip()[:240],

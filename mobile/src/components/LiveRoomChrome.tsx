@@ -365,7 +365,7 @@ export function LiveChatOverlay({
 }: {
   chat: ChatMessage[];
   compact?: boolean;
-  /** Sample-video style: dark bubbles bottom-left, max 4. */
+  /** Sample-video style: dark bubbles bottom-left, max 3. */
   bubbles?: boolean;
   highlightName?: string | null;
   highlightText?: string | null;
@@ -381,7 +381,7 @@ export function LiveChatOverlay({
           !message.system ||
           !all.slice(index + 1).some((m) => m.system && m.text === message.text),
       )
-      .slice(-4);
+      .slice(-3);
     return (
       <View style={styles.chatBubbles} pointerEvents="none">
         {visible.length === 0 ? (

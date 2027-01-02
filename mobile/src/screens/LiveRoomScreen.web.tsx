@@ -16,7 +16,6 @@ import { colors, radii, spacing, themedStyles } from "../theme";
 import { apiRequest, getApiBaseUrl } from "../api";
 import { Avatar } from "../components/Avatar";
 import { AvatarCaption, AvatarSetupPanel, AvatarStage } from "../components/AvatarHost";
-import { stopAvatarSpeech } from "../avatarHost";
 import { Toast } from "../components/Toast";
 import { ItemGallery, formatPrice, listingTypeOf } from "../components/ItemGallery";
 import type { ShowItem } from "../components/ItemGallery";
@@ -377,7 +376,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
     (liveNow && auction.countdown !== "00:00" &&
       Number(auction.countdown.split(":")[1] ?? 99) <= 5);
   const stopAvatar = async () => {
-    stopAvatarSpeech();
     try {
       await apiRequest(`/api/shows/${resolvedShowId}/avatar-stop`, authToken, {
         method: "POST", body: JSON.stringify({}),
@@ -641,6 +639,8 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           present={auction.avatarPresent}
           answer={auction.avatarAnswer}
           isHost={isHost}
+          authToken={authToken}
+          showId={resolvedShowId ?? ""}
           voiceOff={avatarVoiceOff}
           onStop={isHost ? () => void stopAvatar() : undefined}
         />
@@ -649,7 +649,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
         <AvatarSetupPanel
           showId={resolvedShowId}
           authToken={authToken}
-          photoUrl={avatarPhotoUrl ?? user?.avatar_url ?? sellerAvatarUrl}
           sellerName={sellerName || user?.display_name || "Seller"}
           itemId={auction.pinnedItemId ?? nextQueuedItem?.item_id ?? null}
           itemTitle={auction.pinnedItem ?? nextQueuedItem?.title ?? ""}
@@ -657,7 +656,6 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
           chat={auction.chat}
           pauseAnswers={avatarPauseAnswers}
           onClose={() => setAvatarPanelOpen(false)}
-          onPhotoChanged={setAvatarPhotoUrl}
           onPresentingChange={() => undefined}
         />
       ) : null}
@@ -753,6 +751,7 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             {auction.bidError ? (
               <Text accessibilityRole="alert" style={styles.bidBarError}>{auction.bidError}</Text>
             ) : null}
+            <View style={styles.hostControlsRow}>
             {isHost && !showEnded && !liveNow ? (
               <Pressable
                 accessibilityRole="button"
@@ -775,10 +774,11 @@ export function LiveRoomScreen({ showId, focusItemId, feedMode = false, pageHeig
             style={({ pressed }) => [styles.avatarButton, pressed && styles.pressed]}
           >
             <Text style={styles.avatarButtonText}>
-              {avatarPresenting ? "🤖 Avatar controls" : "🤖 AI Avatar"}
+              {avatarPresenting ? "Avatar controls" : "Real AI Avatar"}
             </Text>
           </Pressable>
         ) : null}
+            </View>
 
             {!avatarPresenting ? (
             <LiveBidBar
@@ -1038,7 +1038,8 @@ const styles = themedStyles(() => StyleSheet.create({
   nextBid: { color: colors.heartYellow, fontSize: 12, fontWeight: "700" },
   bidError: { color: "#fca5a5", fontWeight: "700" },
   hintBanner: { backgroundColor: colors.yellow, borderRadius: radii.md, padding: spacing.md },
-  goLiveButton: { alignSelf: "flex-start", minHeight: 48, justifyContent: "center", backgroundColor: "#e53935", borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10, pointerEvents: "auto" } as never,
+  hostControlsRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  goLiveButton: { alignSelf: "flex-start", minHeight: 42, justifyContent: "center", backgroundColor: "#e53935", borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10, pointerEvents: "auto" } as never,
   goLiveButtonText: { color: "#fff", fontSize: 14, fontWeight: "800" },
   disabled: { opacity: 0.5 },
   hintText: { color: colors.onYellow, fontWeight: "700", lineHeight: 19 },
@@ -1106,7 +1107,7 @@ const styles = themedStyles(() => StyleSheet.create({
     zIndex: 30,
   },
   currencyRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: -4 },
-  avatarButton: { alignSelf: "flex-start", minHeight: 40, justifyContent: "center", backgroundColor: colors.heartYellow, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, pointerEvents: "auto" } as never,
+  avatarButton: { alignSelf: "flex-start", minHeight: 42, justifyContent: "center", backgroundColor: colors.heartYellow, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, pointerEvents: "auto" } as never,
   avatarButtonText: { color: colors.onYellow, fontSize: 12, fontWeight: "800" },
   pressed: { opacity: 0.72 },
 }));

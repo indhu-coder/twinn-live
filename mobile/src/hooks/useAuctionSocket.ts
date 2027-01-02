@@ -593,14 +593,13 @@ export function useAuctionSocket(
       }
       if (message.type === "AVATAR_PRESENT") {
         setAvatarPresent({
-          photoUrl: typeof message.photo_url === "string" ? message.photo_url : null,
           script: typeof message.script === "string" ? message.script : "",
           voiceLang: typeof message.voice_lang === "string" ? message.voice_lang : "en-IN",
           itemId: typeof message.item_id === "string" ? message.item_id : null,
           sellerName: typeof message.seller_name === "string" ? message.seller_name : "",
-          avatarId: (["maya", "arjun", "zoya"].includes(String(message.avatar_id)) ? message.avatar_id : "maya") as AvatarPresent["avatarId"],
           avatarName: typeof message.avatar_name === "string" ? message.avatar_name : "",
-          avatarConfig: (message.avatar_config && typeof message.avatar_config === "object" ? message.avatar_config : null) as AvatarPresent["avatarConfig"],
+          avatarImageUrl: typeof message.avatar_image_url === "string" ? message.avatar_image_url : "",
+          maxSessionSeconds: typeof message.max_session_seconds === "number" ? message.max_session_seconds : 180,
           startedAt: typeof message.started_at === "number" ? message.started_at : Date.now(),
         });
         setAvatarAnswer(null);
